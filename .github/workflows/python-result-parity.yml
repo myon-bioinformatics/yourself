@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   compare:
     runs-on: ubuntu-24.04
@@ -18,7 +22,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Compare Python 3.15 and 3.12 results
-        uses: myon-bioinformatics/myon-bioinformatics/.github/actions/compare-python-results@3436156b038bbd611d3f21332a7273b470968e87
+        uses: myon-bioinformatics/myon-bioinformatics/.github/actions/compare-python-results@main
         with:
           case: >-
             {"script":"-c","args":["import json, yourself; print(json.dumps(yourself.no_proxy_covers('localhost,127.0.0.0/8'), sort_keys=True))"]}
