@@ -21,8 +21,35 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Compare Python 3.15 and 3.12 results
-        uses: myon-bioinformatics/myon-bioinformatics/.github/actions/compare-python-results@main
+          fetch-depth: 0
+      - name: Check parity inputs in the PR diff
+        id: parity-inputs
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if git diff --quiet --no-renames --merge-base "$BASE_SHA" "$HEAD_SHA" -- \
+            yourself.py scripts/python_parity_fixture.py .github/workflows/python-result-parity.yml; then
+            echo "unchanged=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Fetch reviewed parent result comparator
+        if: steps.parity-inputs.outputs.unchanged != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          repository: myon-bioinformatics/myon-bioinformatics
+          ref: 88260920e95c9f4a27f98c165a67969b0a67a810
+          path: .parent-parity
+          persist-credentials: false
+          sparse-checkout: |
+            /.github/actions/compare-python-results/
+            /tools/compare_python_results.py
+          sparse-checkout-cone-mode: false
+      - name: Compare Python 3.15 with 3.11 through 3.14
+        if: steps.parity-inputs.outputs.unchanged != 'true'
+        uses: ./.parent-parity/.github/actions/compare-python-results
+        with:
+          candidate-versions: "3.11 3.12 3.13 3.14"
           case: >-
-            {"script":"-c","args":["import json, yourself; print(json.dumps(yourself.no_proxy_covers('localhost,127.0.0.0/8'), sort_keys=True))"]}
+            {"script":"scripts/python_parity_fixture.py","args":[]}
