@@ -23,6 +23,7 @@ fleet = load_vendored("yourself_fleet_check", "vendor/fleet_check.py")
 
 ROOT = fleet.repo_root(__file__)
 PARENT_WORKFLOW_PIN = "main"  # 🔁 own sources follow main (2026-11-28)
+PYTHON_PARITY_PIN = "88260920e95c9f4a27f98c165a67969b0a67a810"
 # Node sources and the shared checks stay on accepted upstream commits with exact bytes.
 ACCEPTED = {
     "vendor/xprobe.py",
@@ -51,7 +52,8 @@ def test_vendor_lock_matches_checked_in_bytes_and_accepted_commits():
 
 
 def test_parent_workflow_references_use_reviewed_rollout_commit():
-    assert set(fleet.parent_refs(ROOT)) == {PARENT_WORKFLOW_PIN}
+    assert set(fleet.parent_refs(ROOT, skip=(".parent-parity",))) == {PARENT_WORKFLOW_PIN}
+    assert fleet.parent_refs(ROOT, only=(".parent-parity",)) == [PYTHON_PARITY_PIN]
 
 
 @pytest.mark.parametrize("optimized", [False, True], ids=["normal", "optimized"])

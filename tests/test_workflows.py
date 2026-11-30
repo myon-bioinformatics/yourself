@@ -41,12 +41,8 @@ def test_runtime_floor_is_python311_on_every_runner_os():
     runtime = workflow['jobs']['runtime']
     assert runtime['runs-on'] == "${{ matrix.os }}"
     assert runtime['strategy']['matrix'] == {
-        'os': ['ubuntu-latest'],
-        'python': ['3.11', '3.12', '3.13', '3.14'],
-        'include': [
-            {'os': 'windows-latest', 'python': '3.11'},
-            {'os': 'macos-latest', 'python': '3.11'},
-        ],
+        'os': ['ubuntu-latest', 'windows-latest', 'macos-latest'],
+        'python': ['3.11'],
     }
     assert workflow['permissions'] == {'contents': 'read'}
     assert runtime['steps'][-1]['run'].splitlines() == [
@@ -58,7 +54,7 @@ def test_runtime_floor_is_python311_on_every_runner_os():
 def test_runtime_and_lock_metadata_share_the_supported_floor():
     import tomllib
 
-    assert fleet.python_floor(ROOT) == ('3.11', ['3.11', '3.12', '3.13', '3.14'])
+    assert fleet.python_floor(ROOT) == ('3.11', ['3.11'])
     project = tomllib.loads((ROOT / 'pyproject.toml').read_text(encoding='utf-8'))
     assert project['project']['dependencies'] == []
     assert project['tool']['uv']['dependency-groups']['dev']['requires-python'] == '>=3.11'
@@ -68,24 +64,32 @@ def test_ci_matrix_reports_and_documentation_stay_aligned():
     workflow = _workflow('ci.yml')
     matrix = workflow['jobs']['test']['strategy']['matrix']
     assert matrix == {
-        'os': ['ubuntu-latest'],
-        'python': ['3.11', '3.12', '3.13', '3.14', '3.15'],
-        'include': [
-            {'os': 'windows-latest', 'python': '3.15'},
-            {'os': 'macos-latest', 'python': '3.15'},
-        ],
+        'os': ['ubuntu-latest', 'windows-latest', 'macos-latest'],
+        'python': ['3.15'],
     }
     lanes = [
         {'os': os_name, 'python': version}
         for os_name in matrix['os'] for version in matrix['python']
-    ] + matrix['include']
+    ]
     reports = json.loads(workflow['jobs']['failure-identity']['with']['expected-reports'])
     assert reports == [
         f"test-report-{lane['os']}-py{lane['python']}/junit.xml" for lane in lanes
     ]
     readme = (ROOT / 'README.md').read_text(encoding='utf-8')
-    assert ('pytest with coverage runs on Python 3.11–3.15 (Linux) '
-            'and 3.15 (Windows/macOS).') in readme
+    assert 'pytest with coverage runs on Python 3.15 on all three OSs.' in readme
+    steps = workflow['jobs']['test']['steps']
+    fingerprint = next(s for s in steps if s.get('name') == 'Runner fingerprint mutation check')
+    assert fingerprint['if'] == "matrix.os == 'ubuntu-latest'"
+    receipt = next(s for s in steps if s.get('name') == 'Preserve runner fingerprint artifact')
+    assert receipt['with']['name'] == 'runner-fingerprint-ubuntu-py3.15'
+
+    fetch_comparator, parity = _workflow('python-result-parity.yml')['jobs']['compare']['steps'][-2:]
+    assert parity['if'] == fetch_comparator['if'] == "steps.parity-inputs.outputs.unchanged != 'true'"
+    assert parity['uses'] == './.parent-parity/.github/actions/compare-python-results'
+    assert parity['with']['candidate-versions'].split() == ['3.11', '3.12', '3.13', '3.14']
+    case = json.loads(parity['with']['case'])
+    assert case == {'script': 'scripts/python_parity_fixture.py', 'args': []}
+    assert (ROOT / case['script']).is_file()
 
 
 def test_setup_uv_activates_each_requested_python_without_cache():

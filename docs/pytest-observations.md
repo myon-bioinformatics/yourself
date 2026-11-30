@@ -35,7 +35,7 @@ Public-repository artifacts are downloadable by signed-in users; controlled
 reports contain dummy sentinels. No raw XML is published to Pages.
 
 The canonical reusable JUnit workflow at `4dfda95d6573250477f991a0421fa6acb9bc0258`
-collects exactly seven ordinary `test-report-<os>-py<python>/junit.xml` reports.
+collects three ordinary `test-report-<os>-py3.15/junit.xml` reports.
 Its `test-report-*` download pattern excludes controlled evidence. Collection
 runs after a failed producer; missing reports mean incomplete collection.
 The producer's pytest result is never overridden by collector success.
@@ -43,8 +43,9 @@ The expected failing child makes the outer regression green only when its
 observations match; unexpected outer failures still fail CI.
 
 CI writes `reports/pytest-events.jsonl` through the shared xprobe pytest adapter
-and preserves it with the JUnit report, including when tests fail. All seven
-OS/Python jobs use the adapter. The runtime `yourself.py` remains stdlib-only.
+and preserves it with the JUnit report, including when tests fail. The
+Linux, macOS and Windows Python 3.15 jobs use the adapter. The runtime
+`yourself.py` remains stdlib-only.
 
 For local runs, choose a fresh destination (existing evidence is never overwritten):
 

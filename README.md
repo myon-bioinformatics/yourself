@@ -24,7 +24,7 @@ Complementary view of observation, diagnosis, and report output. The panel’s �
 
 The canonical artifact is `yourself.py`: copy it to `vendor/yourself.py` without pip or supporting modules. Like `markdown` and `ascii_artist`, it provides functions, `__all__`, and `__version__`; import is inert. A thin guarded main delegates to existing APIs. The advanced CLI remains in `scripts/yourself_cli.py`.
 
-Python target: 3.11–3.14 for the stdlib runtime; contributor tests use Python 3.11+ via uv (see [Runtime and development Python policy](#runtime-and-development-python-policy)). Runtime is standard-library only.
+The standard-library runtime supports Python 3.11+. CI uses Python 3.15 for the full contributor suite. See [Runtime and development Python policy](#runtime-and-development-python-policy).
 ✅ 3.12 confirmed by SHA comparison / 🧪 built and tested on the newest 3.x / ⭐ recommended: the newest 3.x.
 
 ## Public API
@@ -233,7 +233,7 @@ uv run pytest --cov=yourself --cov-branch --cov-report=term-missing --cov-fail-u
 | `tests/test_workflows.py` | CI workflows, vendor lock and native pytest evidence |
 | `tests/test_fleet.py` | shared fleet contracts through `vendor/fleet_check.py` |
 
-Tests cover host opt-in, no content reads, shallow counts/sorted sample bounds, symlinks, entry/root errors, Unicode/control-safe reports, JSON round-trip, CLI execution from another directory and independent vendoring. CI runs the stdlib runtime lane on Python 3.11–3.14 (Linux) and 3.11 (Windows/macOS); pytest with coverage runs on Python 3.11–3.15 (Linux) and 3.15 (Windows/macOS).
+Tests cover host opt-in, no content reads, shallow counts/sorted sample bounds, symlinks, entry/root errors, Unicode/control-safe reports, JSON round-trip, CLI execution from another directory and independent vendoring. CI runs the `python -S` runtime suite on Python 3.11 on Linux, macOS and Windows, and pytest with coverage runs on Python 3.15 on all three OSs.
 
 ## Compact environment diagnosis (0.2)
 
@@ -334,15 +334,21 @@ The `runtime-compatibility` CI workflow exercises behavior with `python -S` and
 no site-packages (no pytest install), including the Linux `diagnose()` and direct
 CLI paths with fake OS-release data, package metadata and tool discovery.
 The regression rejects tool execution and real file reads. The main `CI` workflow runs locked
-`uv sync` and full pytest on 3.11+ only.
+`uv sync` and full pytest on 3.15 with the branch coverage gate.
+
+The Linux `python-result-parity` workflow runs one deterministic fixture on
+Python 3.15 and compares its output SHA-256 with Python 3.11 through 3.14.
+The fixture covers proxy matching and Unicode JSON and Markdown reports.
+On pull requests the comparison runs when its source, fixture, or workflow
+changes, or when the diff is unavailable.
 
 ```sh
 # Stdlib runtime floor (matches CI runtime-compatibility lane)
 uv python install 3.11
 uv run --python 3.11 --no-sync python -S -m unittest discover -s tests -p test_core.py -v
 
-# Locked contributor tests (Python 3.11+)
-uv sync --locked --python 3.11
+# Locked contributor tests (Python 3.15)
+uv sync --locked --python 3.15
 uv run --locked pytest
 ```
 
@@ -350,8 +356,7 @@ uv run --locked pytest
 Runtime `requires-python` does not raise the vendoring floor to the development
 floor. CI pins `astral-sh/setup-uv` v10.3.3 by full commit SHA, installs the latest uv
 and lets uv provide the interpreter through `python-version`
-(`actions/setup-python` is not used). The default is Python 3.15; the 3.11-3.14
-matrix lanes keep checking compatibility. Setup actions using Node 24 require
+(`actions/setup-python` is not used). Setup actions using Node 24 require
 runner 2.327.1 or newer (GitHub-hosted runners satisfy this).
 
 ### Advanced report CLI error contract
