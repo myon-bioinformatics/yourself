@@ -241,7 +241,7 @@ The original purpose is to give Copilot/other assistants a short environment int
 
 | API | Observation |
 | --- | --- |
-| `command_inventory(names=None, versions=False)` | Presence of fixed Python/Git/Docker/Node/compiler/build/search tools, including goma/gomacc. |
+| `command_inventory(names=None, versions=False, environ=None)` | Presence of fixed Python/Git/Docker/Node/compiler/build/search tools, including goma/gomacc. Explicit `environ` supplies PATH for lookup and the environment for fixed version probes. |
 | `workspace_facts(path)` | Immediate project-marker presence (Python/Node/Flutter/Docker/CMake/GN/goma), plus disk byte counts; no file-content reads. |
 | `listener_ports()` | Linux proc TCP LISTEN ports only; no address/PID output or network connections. Other platforms explicitly report unsupported. |
 | `diagnose(...)` | OS/runtime, selected distro ID/version, tools and optional workspace/listener facts. |
@@ -418,3 +418,7 @@ For Python imports in another project, use `uv add /absolute/path/to/yourself` a
 `uv run python -c 'import yourself'`. `uv tool install` uses a separate environment.
 Use a reviewed full commit SHA instead of `main` when reproducibility is required.
 Only `yourself.py` is installed; development dependency groups are not runtime requirements.
+
+### Fresh environment observations
+
+`runtime_facts(environ=..., versions=True)` observes the supplied PATH on every call, including the git version probe. A report from before a tool install or PATH change is historical evidence, not evidence that the current command can run. Reobserve after environment changes; do not treat directory names, version pins, or a cached report as executed-version proof. The current Python interpreter remains the observer's interpreter, and no environment contents or raw command output are added to the version report.
