@@ -653,6 +653,8 @@ def _gib(value):
 
 _RUNNER_ENV_KEYS = ("RUNNER_OS", "RUNNER_ARCH", "RUNNER_ENVIRONMENT", "ImageOS", "ImageVersion",
                     "RUNNER_TOOL_CACHE", "AGENT_TOOLSDIRECTORY")
+_CI_OBSERVATION_KEYS = ("GITHUB_REPOSITORY", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT",
+                        "GITHUB_JOB", "GITHUB_SHA")
 _DMI_FILES = ("sys_vendor", "product_name", "chassis_asset_tag")
 
 
@@ -908,7 +910,15 @@ def _imds_facts(*, timeout=1.0):
 
 def runner_fingerprint(*, environ=None, root="/", etc_root="/etc", sys_root="/sys",
                        dpkg_list_path=None, imds=False, imds_timeout=1.0):
-    """CI runner image fingerprint; every probe fails soft. No IMDS unless imds=True."""
+    """Observe the executing runner now; never reuse a previous fingerprint.
+
+    Event SHA and workflow identity are GitHub metadata, not proof of checkout
+    HEAD or a unique matrix shard. Missing values stay explicit. No IMDS unless
+    imds=True; individual probes fail soft.
+    """
+    from datetime import datetime, timezone
+
+    observed_at = datetime.now(timezone.utc).isoformat(timespec="microseconds")
     environ = environ if environ is not None else os.environ
     tool_cache = _env_soft("RUNNER_TOOL_CACHE", environ)
     if not tool_cache["ok"]:
@@ -917,7 +927,9 @@ def runner_fingerprint(*, environ=None, root="/", etc_root="/etc", sys_root="/sy
     if tool_cache.get("ok"):
         caches.append(_tool_cache_inventory(tool_cache["value"]))
     fingerprint = {"schema": "runner-fingerprint/1",
-                   "github_actions_env": {key: _env_soft(key, environ) for key in _RUNNER_ENV_KEYS},
+                   "observed_at_utc": observed_at,
+                   "github_actions_env": {key: _env_soft(key, environ)
+                                          for key in (*_RUNNER_ENV_KEYS, *_CI_OBSERVATION_KEYS)},
                    "imagedata": _parse_imagedata(_imagedata_paths(root)),
                    "os_identity": _os_identity(etc_root=etc_root),
                    "kernel": _kernel_facts(),
@@ -937,7 +949,12 @@ def runner_fingerprint(*, environ=None, root="/", etc_root="/etc", sys_root="/sy
 def runner_fingerprint_summary(fingerprint):
     """Short human-readable summary for logs and GITHUB_STEP_SUMMARY."""
     lines = ["Runner fingerprint (schema runner-fingerprint/1)"]
+    lines.append("observed_at_utc: %s" % (fingerprint.get("observed_at_utc") or "(missing)"))
     env = fingerprint.get("github_actions_env") or {}
+    for key in _CI_OBSERVATION_KEYS:
+        item = env.get(key) or {}
+        value = item.get("value") if item.get("ok") else ("(" + item.get("reason", "missing") + ")")
+        lines.append("%s: %s" % (key, value))
     for key in ("RUNNER_OS", "RUNNER_ARCH", "RUNNER_ENVIRONMENT", "ImageOS", "ImageVersion"):
         item = env.get(key) or {}
         value = item.get("value") if item.get("ok") else ("(" + item.get("reason", "missing") + ")")

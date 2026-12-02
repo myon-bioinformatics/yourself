@@ -831,3 +831,40 @@ def test_imagedata_read_is_bounded(tmp_path, monkeypatch):
     monkeypatch.setattr(Path, "open", lambda *a, **k: Stream(b"x" * (yourself._IMAGEDATA_MAX_BYTES + 100)))
     assert yourself._parse_imagedata([tmp_path / "image"])["reason"] == "too_large"
     assert calls == [yourself._IMAGEDATA_MAX_BYTES + 1]
+
+
+def test_runner_fingerprint_records_fresh_execution_identity(tmp_path, monkeypatch):
+    from datetime import datetime, timezone
+
+    monkeypatch.setattr(yourself, "_dpkg_inventory", lambda **kw: {"ok": False, "reason": "not_available"})
+    env = {
+        "GITHUB_REPOSITORY": "example/project",
+        "GITHUB_RUN_ID": "123",
+        "GITHUB_RUN_ATTEMPT": "1",
+        "GITHUB_JOB": "test",
+        "GITHUB_SHA": "a" * 40,
+        "ImageOS": "ubuntu26",
+        "GITHUB_TOKEN": "never-copy-this-token",
+    }
+    kwargs = {"root": str(tmp_path), "etc_root": str(tmp_path), "sys_root": str(tmp_path)}
+    before = datetime.now(timezone.utc)
+    first = yourself.runner_fingerprint(environ=env, **kwargs)
+    second = yourself.runner_fingerprint(environ={**env, "GITHUB_RUN_ATTEMPT": "2",
+                                                   "ImageOS": "ubuntu24"}, **kwargs)
+    after = datetime.now(timezone.utc)
+    for result, attempt, image in ((first, "1", "ubuntu26"), (second, "2", "ubuntu24")):
+        stamp = datetime.fromisoformat(result["observed_at_utc"])
+        assert stamp.utcoffset().total_seconds() == 0
+        assert before <= stamp <= after
+        observed = result["github_actions_env"]
+        assert observed["GITHUB_RUN_ID"] == {"ok": True, "value": "123"}
+        assert observed["GITHUB_RUN_ATTEMPT"] == {"ok": True, "value": attempt}
+        assert observed["GITHUB_JOB"] == {"ok": True, "value": "test"}
+        assert observed["GITHUB_SHA"] == {"ok": True, "value": "a" * 40}
+        assert observed["ImageOS"] == {"ok": True, "value": image}
+        assert "GITHUB_TOKEN" not in observed
+        assert "never-copy-this-token" not in json.dumps(result)
+        assert f"GITHUB_RUN_ATTEMPT: {attempt}" in yourself.runner_fingerprint_summary(result)
+    assert datetime.fromisoformat(first["observed_at_utc"]) <= datetime.fromisoformat(second["observed_at_utc"])
+    missing = yourself.runner_fingerprint(environ={}, **kwargs)
+    assert missing["github_actions_env"]["GITHUB_RUN_ATTEMPT"] == {"ok": False, "reason": "unset"}
