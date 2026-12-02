@@ -355,7 +355,7 @@ def test_runtime_facts_from_directories(tmp_path, monkeypatch):
         (pythons / name).mkdir(parents=True)
     env = {"PLAYWRIGHT_BROWSERS_PATH": str(browsers), "UV_PYTHON_INSTALL_DIR": str(pythons)}
     monkeypatch.setattr(yourself, "command_inventory",
-                        lambda names, versions, timeout: [{"name": "git", "version": "2.37.1", "status": "measured"}])
+                        lambda names, versions, timeout, environ=None: [{"name": "git", "version": "2.37.1", "status": "measured"}])
     facts = yourself.runtime_facts(environ=env, versions=True)
     assert facts["playwright"] == {"path": str(browsers), "builds": [
         {"name": "chromium", "revision": 1194}, {"name": "chromium_headless_shell", "revision": 1194},
@@ -365,7 +365,7 @@ def test_runtime_facts_from_directories(tmp_path, monkeypatch):
         {"implementation": "pypy", "version": "3.11.13", "platform": "linux-x86_64-gnu"}]
     assert facts["git"] == {"version": "2.37.1", "status": "measured", "merge_tree_write_tree": False}
     monkeypatch.setattr(yourself, "command_inventory",
-                        lambda names, versions, timeout: [{"name": "git", "version": None, "status": "not_found"}])
+                        lambda names, versions, timeout, environ=None: [{"name": "git", "version": None, "status": "not_found"}])
     empty = yourself.runtime_facts(environ={"PLAYWRIGHT_BROWSERS_PATH": str(tmp_path / "none"),
                                             "UV_PYTHON_INSTALL_DIR": str(tmp_path / "none")}, versions=True)
     assert empty["playwright"] == {"path": None, "builds": []} and empty["uv_pythons"] == []
@@ -426,8 +426,48 @@ def test_cli_reach_and_runtime_lines(monkeypatch, capsys, fake_python_packages):
     assert "git_merge_tree_write_tree" not in out
 
 
+def test_runtime_facts_reobserves_changed_path_and_git(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    before = str(tmp_path / "before")
+    after = str(tmp_path / "after")
+    observed = []
+
+    def which(name, *, path=None):
+        if path == before and name in ("git", "python3.12"):
+            return str(Path(before) / name)
+        if path == after and name in ("git", "python3.15"):
+            return str(Path(after) / name)
+        return None
+
+    def run(argv, **kwargs):
+        path = kwargs["env"]["PATH"]
+        assert argv == [str(Path(path) / "git"), "--version"]
+        assert kwargs["shell"] is False
+        observed.append(path)
+        version = "2.37.1" if path == before else "2.38.1"
+        return SimpleNamespace(stdout=("git version " + version).encode(),
+                               stderr=b"", returncode=0)
+
+    monkeypatch.setattr(yourself.shutil, "which", which)
+    monkeypatch.setattr(yourself.subprocess, "run", run)
+    env = {"PATH": before}
+    first = yourself.runtime_facts(environ=env, versions=True)
+    env["PATH"] = after
+    second = yourself.runtime_facts(environ=env, versions=True)
+    assert first["path_pythons"] == ["3.12"]
+    assert second["path_pythons"] == ["3.15"]
+    assert first["git"] == {"version": "2.37.1", "status": "measured",
+                            "merge_tree_write_tree": False}
+    assert second["git"] == {"version": "2.38.1", "status": "measured",
+                             "merge_tree_write_tree": True}
+    assert observed == [before, after]
+    assert before not in str(second["git"])
+    assert after not in str(second["git"])
+
+
 def test_runtime_facts_path_pythons_range(monkeypatch):
-    monkeypatch.setattr(yourself.shutil, 'which', lambda cmd: '/trusted/' + cmd if cmd in ('python3.8', 'python3.15') else None)
+    monkeypatch.setattr(yourself.shutil, 'which', lambda cmd, **kwargs: '/trusted/' + cmd if cmd in ('python3.8', 'python3.15') else None)
     assert yourself.runtime_facts(environ={})['path_pythons'] == ['3.8', '3.15']
 
 

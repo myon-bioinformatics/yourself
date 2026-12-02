@@ -159,13 +159,15 @@ _MARKER_ALIASES = {'justfile': ('justfile', 'Justfile')}
 _DIRECTORY_MARKERS = frozenset(('.goma', '.venv'))
 
 
-def command_inventory(names=None, *, versions=False, timeout=2):
+def command_inventory(names=None, *, versions=False, timeout=2, environ=None):
     """Find fixed tool names; version execution is explicit opt-in.
 
     Runs only fixed version argv with shell=False, stdin disabled, no cwd
     override and a timeout. Reports numeric versions, never command output,
     paths, environment values, stdout or stderr. PATH executables must be trusted;
     a malicious/replaced binary cannot be made read-only by its argv.
+    An explicit environ supplies PATH for discovery and the child environment;
+    Python itself still refers to the interpreter running this observation.
     """
     if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not 0 < timeout <= 30:
         raise ValueError('timeout must be a finite number in (0, 30]')
@@ -175,8 +177,9 @@ def command_inventory(names=None, *, versions=False, timeout=2):
     if any(not isinstance(n, str) or n not in _COMMANDS for n in names):
         raise ValueError('unsupported command name')
     rows = []
+    lookup = {} if environ is None else {'path': environ.get('PATH', os.defpath)}
     for name in sorted(set(names)):
-        executable = sys.executable if name == 'python' else shutil.which(name)
+        executable = sys.executable if name == 'python' else shutil.which(name, **lookup)
         item = {'name': name, 'available': bool(executable), 'version': None,
                 'status': 'not_found' if not executable else 'not_requested'}
         args = _COMMANDS[name]
@@ -188,7 +191,7 @@ def command_inventory(names=None, *, versions=False, timeout=2):
                     observed = subprocess.run([executable, *args], shell=False,
                                               stdin=subprocess.DEVNULL,
                                               stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                              timeout=timeout, check=False)
+                                              timeout=timeout, check=False, env=environ)
                     # Only a numeric version escapes the observation boundary.
                     output = (observed.stdout + b'\n' + observed.stderr)[:8192]
                     version = re.search(rb'(?<![\w.])v?(\d+(?:\.\d+){1,3})(?![\w.])', output)
@@ -1339,7 +1342,11 @@ def runtime_facts(*, environ=None, versions=False, timeout=2):
       and PATH, with versions from directory names or ``node_version.h``;
     * with ``versions``: git's version and whether it has
       ``git merge-tree --write-tree`` (2.38+).
+
+    PATH discovery and the optional git probe use the supplied environment,
+    not a previous observation or an unrelated process PATH.
     """
+    explicit_environ = environ
     environ = os.environ if environ is None else environ
     facts = {"playwright": {"path": None, "builds": []}, "uv_pythons": [], "path_pythons": [], "git": None,
              "pyenv_pythons": _pyenv_pythons(environ), "python_defaults": _python_default_pins(environ),
@@ -1365,9 +1372,11 @@ def runtime_facts(*, environ=None, versions=False, timeout=2):
             if match:
                 facts["uv_pythons"].append({"implementation": match.group(1), "version": match.group(2),
                                             "platform": match.group(3)})
-    facts["path_pythons"] = ["3.%d" % minor for minor in range(8, 16) if shutil.which("python3.%d" % minor)]
+    lookup = {} if explicit_environ is None else {"path": environ.get("PATH", os.defpath)}
+    facts["path_pythons"] = ["3.%d" % minor for minor in range(8, 16)
+                             if shutil.which("python3.%d" % minor, **lookup)]
     if versions:
-        row = command_inventory(["git"], versions=True, timeout=timeout)[0]
+        row = command_inventory(["git"], versions=True, timeout=timeout, environ=explicit_environ)[0]
         parts = tuple(int(x) for x in (row["version"] or "0").split(".")[:2])
         facts["git"] = {"version": row["version"], "status": row["status"],
                         "merge_tree_write_tree": parts >= (2, 38) if row["version"] else None}
