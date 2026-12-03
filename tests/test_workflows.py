@@ -64,7 +64,7 @@ def test_consolidated_runtime_schedule_and_tls_evidence_are_preserved():
     assert tls['runs-on'] == 'ubuntu-24.04'
     assert any('tests/test_tls_sequence.py' in step.get('run', '') for step in tls['steps'])
     handoff = jobs['runtime-log-handoff']
-    assert handoff['needs'] == ['runtime', 'tls-release-check']
+    assert handoff['needs'] == ['runtime', 'tls-release-check', 'python-result-parity']
     assert handoff['with']['log-only'] == 'true'
     assert handoff['with']['producer-failed'] == "${{ contains(needs.*.result, 'failure') }}"
     assert handoff['permissions'] == {'contents': 'read', 'actions': 'read'}
@@ -107,10 +107,13 @@ def test_ci_matrix_reports_and_documentation_stay_aligned():
     receipt = next(s for s in steps if s.get('name') == 'Preserve runner fingerprint artifact')
     assert receipt['with']['name'] == 'runner-fingerprint-ubuntu-py3.15'
 
-    fetch_comparator, parity = _workflow('python-result-parity.yml')['jobs']['compare']['steps'][-2:]
-    assert parity['if'] == fetch_comparator['if'] == "steps.parity-inputs.outputs.unchanged != 'true'"
-    assert parity['uses'] == './.parent-parity/.github/actions/compare-python-results'
-    assert parity['with']['candidate-versions'].split() == ['3.11', '3.12', '3.13', '3.14']
+    assert not (ROOT / '.github/workflows/python-result-parity.yml').exists()
+    parity_job = workflow['jobs']['python-result-parity']
+    assert parity_job['needs'] == 'changes'
+    assert parity_job['if'] == "${{ !cancelled() && (github.event_name == 'push' || (github.event_name == 'pull_request' && (needs.changes.result != 'success' || needs.changes.outputs.product_changed != 'false' || needs.changes.outputs.workflow_changed != 'false'))) }}"
+    parity = parity_job['steps'][-1]
+    assert parity['uses'] == 'myon-bioinformatics/myon-bioinformatics/.github/actions/compare-python-results@88260920e95c9f4a27f98c165a67969b0a67a810'
+    assert parity['with']['candidate-versions'].split() == ['3.12']
     case = json.loads(parity['with']['case'])
     assert case == {'script': 'scripts/python_parity_fixture.py', 'args': []}
     assert (ROOT / case['script']).is_file()
