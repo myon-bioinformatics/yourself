@@ -2,7 +2,7 @@
 command_inventory, workspace_facts and listener_ports.
 
 The unittest.TestCase classes also run without pytest or site-packages
-(`python -S -m unittest discover -s tests -p test_core.py`, runtime-compatibility.yml).
+(`python -S -m unittest discover -s tests -p test_core.py`, ci.yml runtime job).
 """
 
 import importlib.util

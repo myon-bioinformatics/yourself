@@ -37,7 +37,8 @@ def _workflow(name):
 
 
 def test_runtime_floor_is_python311_on_every_runner_os():
-    workflow = _workflow('runtime-compatibility.yml')
+    assert not (ROOT / '.github/workflows/runtime-compatibility.yml').exists()
+    workflow = _workflow('ci.yml')
     runtime = workflow['jobs']['runtime']
     assert runtime['runs-on'] == "${{ matrix.os }}"
     assert runtime['strategy']['matrix'] == {
@@ -51,10 +52,28 @@ def test_runtime_floor_is_python311_on_every_runner_os():
     assert 'continue-on-error' not in runtime
 
 
+def test_consolidated_runtime_schedule_and_tls_evidence_are_preserved():
+    workflow = _workflow('ci.yml')
+    assert workflow['on']['schedule'] == [{'cron': '51 21 * * *'}]
+    jobs = workflow['jobs']
+    assert jobs['changes']['if'] == "github.event_name != 'schedule'"
+    assert jobs['follow-main']['if'] == "github.event_name == 'schedule'"
+    assert jobs['follow-main']['permissions'] == {'contents': 'write'}
+    tls = jobs['tls-release-check']
+    assert tls['strategy']['matrix']['python'] == ['3.12', '3.15']
+    assert tls['runs-on'] == 'ubuntu-24.04'
+    assert any('tests/test_tls_sequence.py' in step.get('run', '') for step in tls['steps'])
+    handoff = jobs['runtime-log-handoff']
+    assert handoff['needs'] == ['runtime', 'tls-release-check']
+    assert handoff['with']['log-only'] == 'true'
+    assert handoff['with']['producer-failed'] == "${{ contains(needs.*.result, 'failure') }}"
+    assert handoff['permissions'] == {'contents': 'read', 'actions': 'read'}
+
+
 def test_runtime_and_lock_metadata_share_the_supported_floor():
     import tomllib
 
-    assert fleet.python_floor(ROOT) == ('3.11', ['3.11'])
+    assert fleet.python_floor(ROOT, workflow='ci.yml') == ('3.11', ['3.11'])
     project = tomllib.loads((ROOT / 'pyproject.toml').read_text(encoding='utf-8'))
     assert project['project']['dependencies'] == []
     assert project['tool']['uv']['dependency-groups']['dev']['requires-python'] == '>=3.11'
@@ -101,7 +120,7 @@ def test_setup_uv_activates_each_requested_python_without_cache():
     for filename, job_id, requested in [
         ('ci.yml', 'resolve-vendor', '3.15'),
         ('ci.yml', 'test', '${{ matrix.python }}'),
-        ('runtime-compatibility.yml', 'runtime', '${{ matrix.python }}'),
+        ('ci.yml', 'runtime', '${{ matrix.python }}'),
     ]:
         job = fleet.workflow_job(ROOT, job_id, filename, setup='astral-sh/setup-uv@', inputs=(
             f'python-version: "{requested}"', 'activate-environment: true', 'enable-cache: true',
