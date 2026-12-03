@@ -78,15 +78,7 @@ jobs:
           python -S -m json.tool vendor-enrollment.json > /dev/null
           python -S .vendor-sync-tools/vendor_sync.py check --manifest vendor.lock.json
       - name: Recreate locked vendor files from GitHub
-        shell: bash
-        run: |
-          python -S - <<'PY'
-          from pathlib import Path
-          for name in ('xprobe.py', 'xprobe_pytest.py', 'xprobe-LICENSE', 'gh_identity.py', 'gh_identity-LICENSE'):
-              Path('vendor', name).unlink()
-          PY
-          python -S .vendor-sync-tools/vendor_sync.py materialize --manifest vendor.lock.json
-          python -S .vendor-sync-tools/vendor_sync.py check --manifest vendor.lock.json
+        run: python -S .vendor-sync-tools/vendor_sync.py recreate --manifest vendor.lock.json
       - name: Stage canonical vendor evidence
         if: always()
         shell: bash

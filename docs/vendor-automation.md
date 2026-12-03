@@ -34,8 +34,9 @@ removes only `vendor/gh_identity.py` and `vendor/gh_identity-LICENSE`. It runs
 canonical `enroll`, validates the result as JSON, and checks the reconstructed
 baseline offline. `vendor-enrollment.json` records that baseline enrollment.
 
-The job next removes and materializes all five locked source/LICENSE files and
-re-checks the lock offline. Every OS/Python job downloads this same
+The job next uses the shared `recreate` command, which verifies the baseline
+and fetches every locked destination into empty staging before replacing the
+checkout bytes. No consumer-specific deletion list is required. Every OS/Python job downloads this same
 `vendor-snapshot`, verifies it offline, loads GHI under `python -S`, and runs the
 existing tests. Upstream changes during the matrix cannot select different
 sources for different jobs.
@@ -55,19 +56,19 @@ An agent can use the same canonical CLI after adding complete lock entries:
 ```bash
 set -euo pipefail
 git clone https://github.com/myon-bioinformatics/myon-bioinformatics.git .vendor-sync-tools
-git -C .vendor-sync-tools checkout --detach 1eda992aa6fa31a902e2c06428e53ab17e8fe3c1
+git -C .vendor-sync-tools checkout --detach a449d116ce24b321e23ed0f27a36e032278c6d1d
 python -S .vendor-sync-tools/vendor_sync.py enroll --manifest vendor.lock.json | tee vendor-enrollment.json
 python -S .vendor-sync-tools/vendor_sync.py check --manifest vendor.lock.json
-# Restore missing or mismatched locked files when restoration is intended:
-python -S .vendor-sync-tools/vendor_sync.py materialize --manifest vendor.lock.json
-python -S .vendor-sync-tools/vendor_sync.py check --manifest vendor.lock.json
+# Verify and recreate a valid locked checkout:
+python -S .vendor-sync-tools/vendor_sync.py recreate --manifest vendor.lock.json
 uv run pytest
 ```
 
 Offline local pytest uses checked-in copies and does not download sources.
 Public source and metadata downloads are anonymous. API 403/429 uses a temporary
 public Git snapshot with credential helpers disabled; failures stay nonzero.
-The tool checkout remains pinned at its reviewed full SHA. Both CI checkouts disable
+The workflow uses the parent main ref; the command example selects a reviewed
+commit for reproducibility. Both CI checkouts disable
 persisted credentials. These commands and workflows do not commit, push, open
 PRs, or write results back to main. An artifact's exact lock can be materialized
 later to reproduce the sources tested in that run.

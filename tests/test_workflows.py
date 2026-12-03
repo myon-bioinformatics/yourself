@@ -208,7 +208,8 @@ def test_public_vendor_ci_updates_without_repository_writes():
     assert baseline < enroll < materialize
     assert 'if' not in resolve[enroll]
     assert 'vendor_sync.py enroll --manifest vendor.lock.json | tee vendor-enrollment.json' in resolve[enroll]['run']
-    assert all(name in resolve[materialize]['run'] for name in ('gh_identity.py', 'gh_identity-LICENSE'))
+    assert resolve[materialize]['run'] == 'python -S .vendor-sync-tools/vendor_sync.py recreate --manifest vendor.lock.json'
+    assert not any('vendor_sync.py materialize' in s.get('run', '') for s in resolve)
     download = next(i for i,s in enumerate(test) if s.get('uses', '').startswith('actions/download-artifact@'))
     verify = next(i for i,s in enumerate(test) if s.get('name') == 'Verify resolved vendor snapshot')
     assert test[download]['with']['name'] == 'vendor-snapshot'
