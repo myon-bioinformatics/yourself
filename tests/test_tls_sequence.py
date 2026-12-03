@@ -21,6 +21,8 @@ def test_failed_connection_then_verified_tls(tmp_path):
         "-keyout", str(key), "-out", str(cert),
     ], check=True, capture_output=True)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    # reach() closes immediately after the handshake. Avoid post-handshake ticket writes.
+    context.num_tickets = 0
     context.load_cert_chain(cert, key)
 
     def serve(listener, use_tls):
@@ -41,7 +43,7 @@ def test_failed_connection_then_verified_tls(tmp_path):
         servers = [pool.submit(serve, bad, False), pool.submit(serve, good, True)]
         hosts = [f"127.0.0.1:{listener.getsockname()[1]}" for listener in (bad, good)]
         first, second = yourself.reach(hosts, environ={}, cafile=str(cert), timeout=5)
+        assert first["status"] in {"tls_error", "unreachable"}, first
+        assert second["status"] == "ok" and second["detail"].startswith("TLS"), second
         for server in servers:
             server.result()
-    assert first["status"] in {"tls_error", "unreachable"}
-    assert second["status"] == "ok" and second["detail"].startswith("TLS")
