@@ -52,8 +52,13 @@ def test_vendor_lock_matches_checked_in_bytes_and_accepted_commits():
 
 
 def test_parent_workflow_references_use_reviewed_rollout_commit():
-    assert set(fleet.parent_refs(ROOT, skip=(".parent-parity",))) == {PARENT_WORKFLOW_PIN}
-    assert fleet.parent_refs(ROOT, only=(".parent-parity",)) == [PYTHON_PARITY_PIN]
+    refs = fleet.parent_refs(ROOT)
+    assert set(refs) == {PARENT_WORKFLOW_PIN, PYTHON_PARITY_PIN}
+    assert refs.count(PYTHON_PARITY_PIN) == 1
+    job = fleet.workflow_job(ROOT, "python-result-parity")
+    assert f"uses: {fleet.PARENT}/.github/actions/compare-python-results@{PYTHON_PARITY_PIN}" in job
+    assert ".parent-parity" not in job
+    assert not (ROOT / ".github/workflows/python-result-parity.yml").exists()
 
 
 @pytest.mark.parametrize("optimized", [False, True], ids=["normal", "optimized"])
@@ -75,8 +80,20 @@ def test_ci_provisions_node_before_tests():
     assert job.index("actions/setup-node@") < job.index("node_major=") < job.index("name: Test with branch coverage")
 
 
-def test_workflow_actions_are_pinned_by_full_sha_with_version():
-    assert fleet.check_actions(ROOT)
+def test_workflow_actions_are_pinned_by_full_sha_with_version(tmp_path):
+    # The first-party composite is verified against its reviewed commit above,
+    # not against an upstream release tag. Keep every other action in the scan.
+    directory = tmp_path / ".github" / "workflows"
+    directory.mkdir(parents=True)
+    reviewed = f"uses: {fleet.PARENT}/.github/actions/compare-python-results@{PYTHON_PARITY_PIN}"
+    for path in (ROOT / ".github/workflows").glob("*.y*ml"):
+        lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+        if path.name == "ci.yml":
+            matched = [line for line in lines if line.strip() == reviewed]
+            assert len(matched) == 1
+            lines = [line for line in lines if line not in matched]
+        (directory / path.name).write_text("".join(lines), encoding="utf-8")
+    assert fleet.check_actions(tmp_path)
 
 
 def test_no_per_tool_wrapper_and_readme_documents_the_direct_command():
