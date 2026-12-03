@@ -71,7 +71,12 @@ def test_ci_matrix_reports_and_documentation_stay_aligned():
         {'os': os_name, 'python': version}
         for os_name in matrix['os'] for version in matrix['python']
     ]
-    reports = json.loads(workflow['jobs']['failure-identity']['with']['expected-reports'])
+    collector = workflow['jobs']['failure-identity']
+    assert collector['needs'] == ['changes', 'resolve-vendor', 'test', 'actionlint']
+    assert collector['if'] == "${{ !cancelled() && (needs.changes.outputs.product_changed == 'true' || contains(needs.*.result, 'failure')) }}"
+    assert collector['with']['producer-failed'] == "${{ contains(needs.*.result, 'failure') }}"
+    assert collector['permissions'] == {'contents': 'read', 'actions': 'read'}
+    reports = json.loads(collector['with']['expected-reports'])
     assert reports == [
         f"test-report-{lane['os']}-py{lane['python']}/junit.xml" for lane in lanes
     ]
