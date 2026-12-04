@@ -119,8 +119,7 @@ jobs:
           prune-cache: true
       - name: Sync locked development environment
         shell: bash
-        run: |
-          uv sync --locked
+        run: uv sync --locked
       - name: Fetch pinned shared vendor tool
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -237,8 +236,7 @@ jobs:
           save-cache: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           prune-cache: true
       - name: Exercise runtime behavior without site-packages
-        run: |
-          python -S -m unittest discover -s tests -p test_core.py -v
+        run: python -S -m unittest discover -s tests -p test_core.py -v
 
   tls-release-check:
     name: TLS diagnosis (Python ${{ matrix.python }})
@@ -267,7 +265,7 @@ jobs:
         run: uv run --locked python scripts/ci_checks.py tls-summary
 
   runtime-log-handoff:
-    needs: [changes, runtime, tls-release-check, python-result-parity]
+    needs: [changes, runtime, tls-release-check, python-result-parity, follow-main]
     if: ${{ !cancelled() && contains(needs.*.result, 'failure') }}
     permissions:
       contents: read
@@ -288,5 +286,4 @@ jobs:
       contents: write
     with:
       node-version: "26"
-      check: |
-        uv run --locked python -m pytest -q
+      check: uv run --locked python -m pytest -q
