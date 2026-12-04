@@ -25,10 +25,9 @@ def _json_requested(argv):
     for index, token in enumerate(argv):
         if token == "--":
             break
-        if token.partition("=")[0] in ("--f", "--fo", "--for", "--form", "--forma", "--format") and "=" in token:
-            value = token.partition("=")[2]
-        elif token in ("--f", "--fo", "--for", "--form", "--forma", "--format"):
-            value = argv[index + 1] if index + 1 < len(argv) else None
+        option, separator, inline = token.partition("=")
+        if option == "--format":
+            value = inline if separator else (argv[index + 1] if index + 1 < len(argv) else None)
     return value == "json"
 
 
@@ -47,7 +46,7 @@ def _error(code, message, exit_code, json_mode, facts=None):
 def _main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     json_mode = _json_requested(argv)
-    parser = Parser(description="Read-only OS/runtime observations",
+    parser = Parser(description="Read-only OS/runtime observations", allow_abbrev=False,
                     epilog="Exit codes: 0 success; 1 execution failure; 2 invalid input; "
                            "3 partial observations. JSON errors are written to stdout; "
                            "text errors to stderr. Successful report schemas are unchanged.")
