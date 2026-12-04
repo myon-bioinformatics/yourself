@@ -32,6 +32,7 @@ The standard-library runtime supports Python 3.11+. CI uses Python 3.15 for the 
 | Function | Contract |
 | --- | --- |
 | `collect(...)` | OS and Python runtime observations; optional host name and immediate directory summary. |
+| `process_facts(pid=None)` | Read-only PID, current-process PPID, and POSIX PGID/SID observations with independent error/unsupported records. |
 | `directory_summary(path, sample_size=10)` | Immediate file/directory/symlink/other counts, sorted bounded name sample and entry errors. |
 | `to_json(facts)` | Sorted Unicode JSON, rejecting non-finite numbers. |
 | `to_markdown(facts)` | Concise report with control characters and table/HTML delimiters escaped. |
@@ -40,6 +41,8 @@ The standard-library runtime supports Python 3.11+. CI uses Python 3.15 for the 
 import yourself
 
 facts = yourself.collect()
+# Explicit process observation (no signal, no subprocess, no command-line or environment read).
+process = yourself.process_facts()  # or pass an already-known positive PID
 print(yourself.to_markdown(facts))
 print(yourself.to_json(yourself.collect(directory=".", sample_size=5)))
 # Include the hostname only when needed:
