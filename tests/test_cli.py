@@ -8,18 +8,6 @@ import pytest
 import yourself
 
 
-def load_vendored(name, relpath):
-    """Load a vendored file by path under a repo-unique name (cli_args README: Loading a vendored copy)."""
-    if name not in sys.modules:
-        spec = importlib.util.spec_from_file_location(name, Path(__file__).resolve().parents[1] / relpath)
-        module = importlib.util.module_from_spec(spec)
-        sys.modules[name] = module
-        spec.loader.exec_module(module)
-    return sys.modules[name]
-
-
-run_cli = load_vendored("yourself_cli_args", "vendor/cli_args.py").run_cli
-
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -97,10 +85,10 @@ def test_copy_one_file_execution(tmp_path, fake_package_cli):
     assert proc.json()["workspace"] is not None
 
 
-def test_copy_one_file_minimal_entry(tmp_path):
+def test_copy_one_file_minimal_entry(tmp_path, cli_runner):
     target = tmp_path / "standalone.py"
     target.write_bytes((ROOT / "yourself.py").read_bytes())
-    proc = run_cli(target, "--minimal", "--format", "json", python_options=("-S",), cwd=tmp_path, timeout=10)
+    proc = cli_runner(target, "--minimal", "--format", "json", python_options=("-S",), cwd=tmp_path, timeout=10)
     assert proc.returncode == 0, proc.stderr
     report = proc.json()
     assert report["os"]["system"] and report["runtime"]["version"]
@@ -116,16 +104,14 @@ spec.loader.exec_module(cli)
 
 
 
-def run(*args):
-    return run_cli(
-        ROOT / 'scripts/yourself_cli.py',
-        *args,
-        python_options=('-S',),
-        timeout=20,
-    )
+@pytest.fixture
+def run(cli_runner):
+    def invoke(*args):
+        return cli_runner(ROOT / 'scripts/yourself_cli.py', *args, python_options=('-S',), timeout=20)
+    return invoke
 
 
-def test_success_and_help(tmp_path, monkeypatch):
+def test_success_and_help(tmp_path, monkeypatch, run):
     result = run('--format', 'json', '--directory', str(tmp_path), '--sample-size', '0')
     assert result.returncode == 0 and result.stderr == ''
     report = json.loads(result.stdout)
@@ -150,7 +136,7 @@ def test_success_and_help(tmp_path, monkeypatch):
     ['--command', 'SECRET'], ['--SECRET'], ['--format', 'SECRET'],
 ])
 @pytest.mark.parametrize('json_args', [[], ['--format', 'json'], ['--format=json']])
-def test_invalid_input_is_safe(args, json_args, monkeypatch):
+def test_invalid_input_is_safe(args, json_args, monkeypatch, run):
     monkeypatch.setenv('PRIVATE_TOKEN', 'SECRET')
     result = run(*args, *json_args)
     assert result.returncode == 2
@@ -164,7 +150,7 @@ def test_invalid_input_is_safe(args, json_args, monkeypatch):
 
 
 @pytest.mark.parametrize('diagnose', [[], ['--diagnose']])
-def test_invalid_directory(tmp_path, diagnose):
+def test_invalid_directory(tmp_path, diagnose, run):
     file = tmp_path / 'file'
     file.touch()
     for path in (tmp_path / 'missing-SECRET', file):
@@ -210,7 +196,7 @@ def test_partial_report(monkeypatch, capsys, source, json_mode):
         assert out.out and 'partial_result' in out.err
 
 
-def test_legacy_abbreviation():
+def test_legacy_abbreviation(run):
     result = run('--fo=json', '--sample-s=0')
     assert result.returncode == 0
     assert 'error' not in json.loads(result.stdout)
@@ -218,7 +204,7 @@ def test_legacy_abbreviation():
     assert bad.returncode == 2 and json.loads(bad.stdout)['error']
 
 
-def test_symlink_root(tmp_path):
+def test_symlink_root(tmp_path, run):
     link = tmp_path / 'link'
     try:
         link.symlink_to(tmp_path, target_is_directory=True)
