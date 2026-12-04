@@ -13,7 +13,7 @@ __version__ = "0.6.0"
 __all__ = ["collect", "directory_summary", "to_json", "to_markdown", "to_text",
            "command_inventory", "workspace_facts", "listener_ports", "diagnose",
            "network_facts", "container_facts", "probe", "probe_all", "hosts_facts", "no_proxy_covers",
-           "resource_facts", "session_facts", "runner_fingerprint", "runner_fingerprint_summary",
+           "resource_facts", "session_facts", "process_facts", "runner_fingerprint", "runner_fingerprint_summary",
            "reach", "runtime_facts", "python_packages",
            "main"]
 
@@ -669,6 +669,31 @@ def _soft_err(reason, **extra):
     item = {"ok": False, "reason": reason}
     item.update(extra)
     return item
+
+
+def process_facts(pid=None):
+    """Observe one process identity without sending signals or running commands.
+
+    None selects this process. A positive PID is a handle, not a stable identity:
+    it may exit or be reused between observations. POSIX group/session queries
+    fail independently; unsupported Windows observations remain explicit.
+    """
+    current = os.getpid()
+    pid = current if pid is None else pid
+    if type(pid) is not int or not 1 <= pid <= 2**31 - 1:
+        raise ValueError("pid must be a positive signed 32-bit integer")
+    facts = {"pid": pid, "self": pid == current,
+             "ppid": _soft_ok(os.getppid()) if pid == current else _soft_err("not_observed")}
+    for key, name in (("pgid", "getpgid"), ("sid", "getsid")):
+        query = getattr(os, name, None)
+        if query is None:
+            facts[key] = _soft_err("unsupported")
+            continue
+        try:
+            facts[key] = _soft_ok(query(pid))
+        except OSError as error:
+            facts[key] = _soft_err(type(error).__name__, errno=error.errno)
+    return facts
 
 
 def _read_soft(path):
