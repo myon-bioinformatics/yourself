@@ -32,6 +32,15 @@ CASES = {
 needs_node = pytest.mark.skipif(fleet.node() is None, reason="Node 26+ not available (set NODE)")
 
 
+def test_vendor_loading_delegates_to_locked_cli_args():
+    from unittest.mock import patch
+
+    provider = load_vendored("yourself_cli_args", "vendor/cli_args.py")
+    with patch.object(provider, "load_vendored", wraps=provider.load_vendored) as delegate:
+        assert load_vendored("yourself_fleet_check", "vendor/fleet_check.py") is fleet
+        delegate.assert_called_once_with("yourself_fleet_check", ROOT / "vendor/fleet_check.py")
+
+
 def test_vendor_lock_matches_checked_in_bytes_and_accepted_commits():
     fleet.check_lock(ROOT, sources={
         "vendor/py_launch.cjs": (fleet.PARENT, "py_launch.cjs"),
