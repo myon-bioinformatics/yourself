@@ -20,6 +20,11 @@ run_cli = load_vendored("yourself_cli_args", "vendor/cli_args.py").run_cli
 
 
 @pytest.fixture
+def cli_runner():
+    return run_cli
+
+
+@pytest.fixture
 def fake_python_packages(monkeypatch):
     original = yourself.python_packages
     def fake():
