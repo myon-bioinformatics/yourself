@@ -338,6 +338,9 @@ def test_hosts_shows_every_localhost_mapping(tmp_path):
     (" .localhost , 127.0.0.0/8 ,[::1]", {"localhost": True, "127.0.0.1": True, "::1": True}),
     ("example.com,10.0.0.0/8", {"localhost": False, "127.0.0.1": False, "::1": False}),
     ("LOCALHOST", {"localhost": True, "127.0.0.1": False, "::1": False}),
+    ("::1%lo/128", {"localhost": False, "127.0.0.1": False, "::1": True}),
+    ("fe80::%eth0/64", {"localhost": False, "127.0.0.1": False, "::1": False}),
+    ("::1%lo/129", {"localhost": False, "127.0.0.1": False, "::1": False}),
 ])
 def test_no_proxy_covers(value, expected):
     assert yourself.no_proxy_covers(value) == expected
