@@ -51,6 +51,48 @@ def run_copy(directory, module, code):
     return run_command(Command((sys.executable, "-B", "-c", code)), cwd=directory, timeout=20)
 
 
+class ProcessFactsTests(unittest.TestCase):
+    def test_current_process_is_read_only(self):
+        with patch.object(yourself.os, "kill", side_effect=AssertionError("signal sent")), \
+             patch.object(yourself.subprocess, "Popen", side_effect=AssertionError("process started")):
+            facts = yourself.process_facts()
+        self.assertEqual(facts["pid"], yourself.os.getpid())
+        self.assertTrue(facts["self"])
+        self.assertEqual(facts["ppid"], {"ok": True, "value": yourself.os.getppid()})
+        for key, name in (("pgid", "getpgid"), ("sid", "getsid")):
+            query = getattr(yourself.os, name, None)
+            expected = {"ok": True, "value": query(facts["pid"])} if query else {
+                "ok": False, "reason": "unsupported"}
+            self.assertEqual(facts[key], expected)
+
+    def test_target_queries_keep_independent_results(self):
+        import errno
+        with patch.object(yourself.os, "getpid", return_value=10), \
+             patch.object(yourself.os, "getpgid", return_value=20, create=True) as group, \
+             patch.object(yourself.os, "getsid", side_effect=PermissionError(errno.EPERM, "denied"), create=True) as session:
+            facts = yourself.process_facts(21)
+        group.assert_called_once_with(21)
+        session.assert_called_once_with(21)
+        self.assertFalse(facts["self"])
+        self.assertEqual(facts["ppid"], {"ok": False, "reason": "not_observed"})
+        self.assertEqual(facts["pgid"], {"ok": True, "value": 20})
+        self.assertEqual(facts["sid"], {"ok": False, "reason": "PermissionError", "errno": errno.EPERM})
+
+    def test_missing_and_unsupported_are_not_success(self):
+        import errno
+        with patch.object(yourself.os, "getpgid", side_effect=ProcessLookupError(errno.ESRCH, "gone"), create=True), \
+             patch.object(yourself.os, "getsid", None, create=True):
+            facts = yourself.process_facts(123)
+        self.assertEqual(facts["pgid"], {"ok": False, "reason": "ProcessLookupError", "errno": errno.ESRCH})
+        self.assertEqual(facts["sid"], {"ok": False, "reason": "unsupported"})
+
+    def test_reject_invalid_handles_before_query(self):
+        with patch.object(yourself.os, "getpgid", side_effect=AssertionError("queried"), create=True):
+            for pid in (0, -1, True, "12", 1.0, 2**31):
+                with self.subTest(pid=pid), self.assertRaises(ValueError):
+                    yourself.process_facts(pid)
+
+
 class FactsTests(unittest.TestCase):
     def test_collect_default_without_sensitive_data_or_io(self):
         with patch.object(Path, "open", side_effect=AssertionError("file read")), \
