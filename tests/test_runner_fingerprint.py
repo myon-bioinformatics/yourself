@@ -860,3 +860,31 @@ def test_runner_fingerprint_records_fresh_execution_identity(tmp_path, monkeypat
     assert datetime.fromisoformat(first["observed_at_utc"]) <= datetime.fromisoformat(second["observed_at_utc"])
     missing = yourself.runner_fingerprint(environ={}, **kwargs)
     assert missing["github_actions_env"]["GITHUB_RUN_ATTEMPT"] == {"ok": False, "reason": "unset"}
+
+
+def test_ci_fingerprint_observes_once_and_renders_same_receipt(tmp_path, monkeypatch, capsys):
+    from scripts import ci_checks
+    provider = load_vendored("yourself_cli_args", "vendor/cli_args.py")
+    receipt = {"schema": "runner-fingerprint/1", "observed_at_utc": "2026-12-04T00:00:00+00:00"}
+    payload = yourself.to_json(receipt)
+    calls = []
+    def run(command, **kwargs):
+        calls.append(command)
+        return SimpleNamespace(returncode=0, stdout=payload, stderr="")
+    monkeypatch.setattr(provider, "run_command", run)
+    path = tmp_path / "fingerprint.json"
+    assert ci_checks._cmd_runner_fingerprint(SimpleNamespace(out=str(path))) == 0
+    assert len(calls) == 1
+    assert path.read_text(encoding="utf-8") == payload
+    assert capsys.readouterr().out == yourself.runner_fingerprint_summary(receipt)
+
+
+def test_ci_fingerprint_rejects_wrong_receipt_without_publication(tmp_path, monkeypatch):
+    from scripts import ci_checks
+    provider = load_vendored("yourself_cli_args", "vendor/cli_args.py")
+    monkeypatch.setattr(provider, "run_command", lambda *args, **kwargs:
+                        SimpleNamespace(returncode=0, stdout='{"schema":"old"}', stderr=""))
+    path = tmp_path / "fingerprint.json"
+    with pytest.raises(ValueError, match="runner-fingerprint/1"):
+        ci_checks._cmd_runner_fingerprint(SimpleNamespace(out=str(path)))
+    assert not path.exists()

@@ -50,7 +50,7 @@ def _cmd_enroll_ghi(args: argparse.Namespace) -> int:
         "check", "--manifest", "vendor.lock.json",
     ])
     check_result = cli_args.run_command(check_cmd, cwd=workdir, capture=False)
-    return int(check_result.returncode or 0)
+    return check_result.returncode if check_result.returncode is not None else 1
 
 
 def _cmd_runner_fingerprint(args: argparse.Namespace) -> int:
@@ -66,11 +66,16 @@ def _cmd_runner_fingerprint(args: argparse.Namespace) -> int:
         sys.stderr.write(json_result.stderr)
     if json_result.returncode != 0:
         return int(json_result.returncode or 1)
-    out_path.write_text(json_result.stdout or "", encoding="utf-8")
+    from yourself import runner_fingerprint_summary
 
-    text_cmd = cli_args.Command([sys.executable, str(ROOT / "yourself.py"), "--runner-env"])
-    text_result = cli_args.run_command(text_cmd, cwd=ROOT, capture=False)
-    return int(text_result.returncode or 0)
+    fingerprint = json.loads(json_result.stdout)
+    if not isinstance(fingerprint, dict) or fingerprint.get("schema") != "runner-fingerprint/1":
+        raise ValueError("expected runner-fingerprint/1")
+    out_path.write_text(json_result.stdout, encoding="utf-8")
+    # The CLI already wrote the GitHub summary from this observation.
+    # Render the log from the same receipt instead of sampling the host again.
+    print(runner_fingerprint_summary(fingerprint), end="")
+    return 0
 
 
 def _cmd_tls_summary(_args: argparse.Namespace) -> int:
