@@ -64,7 +64,7 @@ def test_consolidated_runtime_schedule_and_tls_evidence_are_preserved():
     assert tls['runs-on'] == 'ubuntu-24.04'
     assert any('tests/test_tls_sequence.py' in step.get('run', '') for step in tls['steps'])
     handoff = jobs['runtime-log-handoff']
-    assert handoff['needs'] == ['changes', 'runtime', 'tls-release-check', 'python-result-parity']
+    assert handoff['needs'] == ['changes', 'runtime', 'tls-release-check', 'python-result-parity', 'follow-main']
     assert handoff['with']['log-only'] == 'true'
     assert handoff['with']['producer-failed'] == "${{ contains(needs.*.result, 'failure') }}"
     assert handoff['permissions'] == {'contents': 'read', 'actions': 'read'}
