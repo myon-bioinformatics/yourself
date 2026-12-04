@@ -196,12 +196,14 @@ def test_partial_report(monkeypatch, capsys, source, json_mode):
         assert out.out and 'partial_result' in out.err
 
 
-def test_legacy_abbreviation(run):
-    result = run('--fo=json', '--sample-s=0')
-    assert result.returncode == 0
-    assert 'error' not in json.loads(result.stdout)
-    bad = run('--fo=json', '--sample-s=-1')
-    assert bad.returncode == 2 and json.loads(bad.stdout)['error']
+def test_abbreviations_are_not_cli_options(run):
+    for flag in ('--f', '--fo', '--for', '--form', '--forma'):
+        bad = run(f'{flag}=json', '--sample-size=0')
+        assert bad.returncode == 2 and not bad.stdout
+        assert 'invalid_input' in bad.stderr
+    bad = run('--format=json', '--sample-s=0')
+    assert bad.returncode == 2 and not bad.stderr
+    assert json.loads(bad.stdout)['error']['code'] == 'invalid_input'
 
 
 def test_symlink_root(tmp_path, run):
