@@ -57,6 +57,12 @@ def test_parent_workflow_references_use_reviewed_rollout_commit():
     assert f"uses: {fleet.PARENT}/.github/actions/compare-python-results@{PARENT_WORKFLOW_PIN}" in job
     assert ".parent-parity" not in job
     assert not (ROOT / ".github/workflows/python-result-parity.yml").exists()
+    handoff = fleet.workflow_job(ROOT, "runtime-log-handoff")
+    assert "needs: [changes, runtime, tls-release-check, python-result-parity, follow-main]" in handoff
+    assert "if: ${{ !cancelled() && contains(needs.*.result, 'failure') }}" in handoff
+    assert "producer-failed: ${{ contains(needs.*.result, 'failure') }}" in handoff
+    assert "log-only: true" in handoff
+    assert "expected-reports: '[]'" in handoff
 
 
 @pytest.mark.parametrize("optimized", [False, True], ids=["normal", "optimized"])
