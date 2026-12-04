@@ -6,7 +6,6 @@ runner environment fingerprint capture, and TLS release summary reporting.
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import json
 import os
 import platform
@@ -17,18 +16,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def _load_cli_args():
-    name = "yourself_ci_checks_cli_args"
-    if name not in sys.modules:
-        spec = importlib.util.spec_from_file_location(name, ROOT / "vendor/cli_args.py")
-        module = importlib.util.module_from_spec(spec)
-        sys.modules[name] = module
-        spec.loader.exec_module(module)
-    return sys.modules[name]
+if __name__ == "__main__" and not __package__:
+    sys.path.insert(0, str(ROOT))
+from scripts.yourself_support import load_vendored
 
 
 def _cmd_enroll_ghi(args: argparse.Namespace) -> int:
-    cli_args = _load_cli_args()
+    cli_args = load_vendored("yourself_cli_args", "vendor/cli_args.py")
     workdir = Path(args.workdir).resolve()
     for name in ("gh_identity.py", "gh_identity-LICENSE"):
         target = workdir / "vendor" / name
@@ -60,7 +54,7 @@ def _cmd_enroll_ghi(args: argparse.Namespace) -> int:
 
 
 def _cmd_runner_fingerprint(args: argparse.Namespace) -> int:
-    cli_args = _load_cli_args()
+    cli_args = load_vendored("yourself_cli_args", "vendor/cli_args.py")
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     json_cmd = cli_args.Command([

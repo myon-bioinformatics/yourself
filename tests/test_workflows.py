@@ -1,20 +1,12 @@
 """CI workflow, vendor lock and native pytest evidence contracts."""
 
-import importlib.util
 import json, os, shlex, shutil, subprocess, sys
 from pathlib import Path
 
 import pytest
 
 
-def load_vendored(name, relpath):
-    """Load a vendored file by path under a repo-unique name (cli_args README: Loading a vendored copy)."""
-    if name not in sys.modules:
-        spec = importlib.util.spec_from_file_location(name, Path(__file__).resolve().parents[1] / relpath)
-        module = importlib.util.module_from_spec(spec)
-        sys.modules[name] = module
-        spec.loader.exec_module(module)
-    return sys.modules[name]
+from scripts.yourself_support import load_vendored
 
 
 fleet = load_vendored("yourself_fleet_check", "vendor/fleet_check.py")
@@ -284,18 +276,9 @@ def test_skip(): pass''', encoding='utf-8')
     env = build_env({'PYTHONPATH': str(ROOT), 'PYTEST_DISABLE_PLUGIN_AUTOLOAD': '1'})
     env.pop('PYTEST_ADDOPTS', None)
     (tmp_path / "conftest.py").write_text(
-        "import importlib.util\nimport sys\nfrom pathlib import Path\n\n\n"
-        "def load_vendored(name, relpath):\n"
-        '    """Load a vendored file by path under a repo-unique name (cli_args README: Loading a vendored copy)."""\n'
-        "    if name not in sys.modules:\n"
-        "        spec = importlib.util.spec_from_file_location(name, Path(%r) / relpath)\n"
-        "        module = importlib.util.module_from_spec(spec)\n"
-        "        sys.modules[name] = module\n"
-        "        spec.loader.exec_module(module)\n"
-        "    return sys.modules[name]\n\n"
+        "from scripts.yourself_support import load_vendored\n"
         'load_vendored("yourself_xprobe_pytest", "vendor/xprobe_pytest.py")\n'
-        'pytest_plugins = ["yourself_xprobe_pytest"]\n'
-        % str(ROOT),
+        'pytest_plugins = ["yourself_xprobe_pytest"]\n',
         encoding="utf-8")
     result = run_command(pytest_command([str(suite)], extra=[
         '-c', os.devnull, '--rootdir=' + str(tmp_path),
