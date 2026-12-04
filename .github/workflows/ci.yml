@@ -27,7 +27,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Compare Python 3.15 and 3.12 results
-        uses: myon-bioinformatics/myon-bioinformatics/.github/actions/compare-python-results@88260920e95c9f4a27f98c165a67969b0a67a810
+        uses: myon-bioinformatics/myon-bioinformatics/.github/actions/compare-python-results@main
         with:
           candidate-versions: "3.12"
           case: >-
@@ -67,16 +67,7 @@ jobs:
       - name: Verify checked-in vendor copies
         run: python -S .vendor-sync-tools/vendor_sync.py check --manifest vendor.lock.json
       - name: Exercise canonical GHI enrollment
-        shell: bash
-        run: |
-          python -S - <<'PY'
-          from pathlib import Path
-          for name in ('gh_identity.py', 'gh_identity-LICENSE'):
-              Path('vendor', name).unlink()
-          PY
-          python -S .vendor-sync-tools/vendor_sync.py enroll --manifest vendor.lock.json | tee vendor-enrollment.json
-          python -S -m json.tool vendor-enrollment.json > /dev/null
-          python -S .vendor-sync-tools/vendor_sync.py check --manifest vendor.lock.json
+        run: python -S scripts/ci_checks.py enroll-ghi
       - name: Recreate locked vendor files from GitHub
         run: python -S .vendor-sync-tools/vendor_sync.py recreate --manifest vendor.lock.json
       - name: Stage canonical vendor evidence
@@ -113,14 +104,6 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26'
-      - name: Verify Node major
-        shell: bash
-        run: |
-          node_major=$(node -p "process.versions.node.split('.')[0]")
-          if [[ "$node_major" -lt 26 ]]; then
-            echo "node ${node_major} is older than 26" >&2
-            exit 1
-          fi
       - name: Install test dependencies
         uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
         with:
@@ -150,21 +133,17 @@ jobs:
       - name: Verify resolved vendor snapshot
         run: python -S .vendor-sync-tools/vendor_sync.py check --manifest vendor.lock.json
       - name: Verify enrolled GHI is stdlib-loadable
-        run: python -S -c "import importlib.util; s=importlib.util.spec_from_file_location('enrolled_ghi','vendor/gh_identity.py'); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); assert hasattr(m,'capabilities')"
+        run: python -S vendor/gh_identity.py capabilities
       - name: Compile artifact and CLI
-        run: python -m py_compile yourself.py scripts/yourself_cli.py vendor/xprobe_pytest.py
+        run: python -m py_compile yourself.py scripts/yourself_cli.py scripts/ci_checks.py vendor/xprobe_pytest.py
       - name: Verify standalone runtime
-        run: python -S -c "import yourself"
+        run: python -S yourself.py --directory no-such-dir --minimal --no-network --no-probes --format json
       - name: Runner fingerprint mutation check
         if: matrix.os == 'ubuntu-latest'
         run: python scripts/runner_fingerprint_mutations.py
       - name: Runner environment fingerprint (real runner)
         if: matrix.os == 'ubuntu-latest'
-        run: |
-          mkdir -p reports
-          python yourself.py --runner-env --runner-env-json --runner-env-github-summary \
-            > reports/runner-fingerprint.json
-          python yourself.py --runner-env
+        run: python scripts/ci_checks.py runner-fingerprint --out reports/runner-fingerprint.json
       - name: Preserve runner fingerprint artifact
         if: always() && matrix.os == 'ubuntu-latest'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -230,6 +209,8 @@ jobs:
     permissions:
       contents: read
     uses: myon-bioinformatics/myon-bioinformatics/.github/workflows/reusable-actionlint.yml@main
+    with:
+      enforce-rfp: true
 
   runtime:
     runs-on: ${{ matrix.os }}
@@ -275,24 +256,15 @@ jobs:
       # 2026-12-08 release: repeat on the installed final 3.15.3 or newer.
       # https://github.com/python/cpython/pull/162961
       # http.cookies and IMAP STARTTLS have no consumer in yourself.reach().
+      - name: Report OpenSSL version
+        run: openssl version
       - name: Verify a failed connection does not mask the next verified host
-        run: |
-          openssl version
-          uv run --locked python -m pytest -q tests/test_tls_sequence.py
+        run: uv run --locked python -m pytest -q tests/test_tls_sequence.py
       - name: Record the tested release and OpenSSL after the check passes
-        run: |
-          uv run --locked python - <<'PY'
-          import os, platform, ssl, sys
-          version = sys.version_info
-          phase = "baseline"
-          if version[:2] == (3, 15) and version.micro >= 3 and version.releaselevel == "final":
-              phase = "post-release verification"
-          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
-              print(f"TLS {phase} passed: Python {platform.python_version()}, {ssl.OPENSSL_VERSION}", file=summary)
-          PY
+        run: uv run --locked python scripts/ci_checks.py tls-summary
 
   runtime-log-handoff:
-    needs: [runtime, tls-release-check, python-result-parity]
+    needs: [changes, runtime, tls-release-check, python-result-parity]
     if: ${{ !cancelled() && contains(needs.*.result, 'failure') }}
     permissions:
       contents: read

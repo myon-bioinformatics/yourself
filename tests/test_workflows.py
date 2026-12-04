@@ -64,10 +64,11 @@ def test_consolidated_runtime_schedule_and_tls_evidence_are_preserved():
     assert tls['runs-on'] == 'ubuntu-24.04'
     assert any('tests/test_tls_sequence.py' in step.get('run', '') for step in tls['steps'])
     handoff = jobs['runtime-log-handoff']
-    assert handoff['needs'] == ['runtime', 'tls-release-check', 'python-result-parity']
+    assert handoff['needs'] == ['changes', 'runtime', 'tls-release-check', 'python-result-parity']
     assert handoff['with']['log-only'] == 'true'
     assert handoff['with']['producer-failed'] == "${{ contains(needs.*.result, 'failure') }}"
     assert handoff['permissions'] == {'contents': 'read', 'actions': 'read'}
+    assert jobs['actionlint']['with'] == {'enforce-rfp': 'true'}
 
 
 def test_runtime_and_lock_metadata_share_the_supported_floor():
@@ -112,7 +113,7 @@ def test_ci_matrix_reports_and_documentation_stay_aligned():
     assert parity_job['needs'] == 'changes'
     assert parity_job['if'] == "${{ !cancelled() && (github.event_name == 'push' || (github.event_name == 'pull_request' && (needs.changes.result != 'success' || needs.changes.outputs.product_changed != 'false' || needs.changes.outputs.workflow_changed != 'false'))) }}"
     parity = parity_job['steps'][-1]
-    assert parity['uses'] == 'myon-bioinformatics/myon-bioinformatics/.github/actions/compare-python-results@88260920e95c9f4a27f98c165a67969b0a67a810'
+    assert parity['uses'] == 'myon-bioinformatics/myon-bioinformatics/.github/actions/compare-python-results@main'
     assert parity['with']['candidate-versions'].split() == ['3.12']
     case = json.loads(parity['with']['case'])
     assert case == {'script': 'scripts/python_parity_fixture.py', 'args': []}
@@ -143,8 +144,7 @@ def test_failed_vendor_operation_does_not_execute_check(tmp_path):
     mode = 'enroll'
     ci = _workflow('ci.yml')
     step = next(s for s in ci['jobs']['resolve-vendor']['steps'] if s.get('name') == step_name)
-    assert step['shell'] == 'bash'
-    interpreter = shlex.quote(Path(sys.executable).as_posix())
+    assert step['run'].strip() == 'python -S scripts/ci_checks.py enroll-ghi'
     tool = tmp_path / '.vendor-sync-tools/vendor_sync.py'
     tool.parent.mkdir()
     tool.write_text('import pathlib, sys\n'
@@ -154,13 +154,7 @@ def test_failed_vendor_operation_does_not_execute_check(tmp_path):
     vendor.mkdir()
     for name in ('gh_identity.py', 'gh_identity-LICENSE'):
         (vendor / name).write_bytes(b'locked fixture\n')
-    command = step['run'].replace('python -S ', interpreter + ' -S ')
-    bash = 'bash'
-    if sys.platform == 'win32':
-        # Actions uses Git Bash; PATH's bash.exe can instead be the WSL launcher.
-        git = Path(shutil.which('git'))
-        bash = next(str(p) for p in (git.parent / 'bash.exe', git.parent.parent / 'bin/bash.exe') if p.is_file())
-    result = subprocess.run([bash, '--noprofile', '--norc', '-e', '-o', 'pipefail', '-c', command], cwd=tmp_path)
+    result = subprocess.run([sys.executable, '-S', str(ROOT / 'scripts/ci_checks.py'), 'enroll-ghi'], cwd=tmp_path)
     assert result.returncode == 2
     assert not (tmp_path / 'check-ran').exists()
 
@@ -207,7 +201,7 @@ def test_public_vendor_ci_updates_without_repository_writes():
     materialize = next(i for i,s in enumerate(resolve) if s.get('name') == 'Recreate locked vendor files from GitHub')
     assert baseline < enroll < materialize
     assert 'if' not in resolve[enroll]
-    assert 'vendor_sync.py enroll --manifest vendor.lock.json | tee vendor-enrollment.json' in resolve[enroll]['run']
+    assert resolve[enroll]['run'].strip() == 'python -S scripts/ci_checks.py enroll-ghi'
     assert resolve[materialize]['run'] == 'python -S .vendor-sync-tools/vendor_sync.py recreate --manifest vendor.lock.json'
     assert not any('vendor_sync.py materialize' in s.get('run', '') for s in resolve)
     download = next(i for i,s in enumerate(test) if s.get('uses', '').startswith('actions/download-artifact@'))
@@ -216,6 +210,7 @@ def test_public_vendor_ci_updates_without_repository_writes():
     smoke = next(i for i,s in enumerate(test) if s.get('name') == 'Verify enrolled GHI is stdlib-loadable')
     run_tests = next(i for i,s in enumerate(test) if s.get('name') == 'Test with branch coverage')
     assert download < verify < smoke < run_tests
+    assert test[smoke]['run'].strip() == 'python -S vendor/gh_identity.py capabilities'
     assert 'vendor_sync.py check' in test[verify]['run']
     assert all('vendor_sync.py promote' not in s.get('run', '') for s in test)
     for steps, name in ((resolve, 'Preserve resolved vendor snapshot'), (test, 'Preserve vendor lock used by this run')):

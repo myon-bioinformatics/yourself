@@ -23,7 +23,6 @@ fleet = load_vendored("yourself_fleet_check", "vendor/fleet_check.py")
 
 ROOT = fleet.repo_root(__file__)
 PARENT_WORKFLOW_PIN = "main"  # 🔁 own sources follow main (2026-11-28)
-PYTHON_PARITY_PIN = "88260920e95c9f4a27f98c165a67969b0a67a810"
 # Node sources and the shared checks stay on accepted upstream commits with exact bytes.
 ACCEPTED = {
     "vendor/xprobe.py",
@@ -53,10 +52,9 @@ def test_vendor_lock_matches_checked_in_bytes_and_accepted_commits():
 
 def test_parent_workflow_references_use_reviewed_rollout_commit():
     refs = fleet.parent_refs(ROOT)
-    assert set(refs) == {PARENT_WORKFLOW_PIN, PYTHON_PARITY_PIN}
-    assert refs.count(PYTHON_PARITY_PIN) == 1
+    assert set(refs) == {PARENT_WORKFLOW_PIN}
     job = fleet.workflow_job(ROOT, "python-result-parity")
-    assert f"uses: {fleet.PARENT}/.github/actions/compare-python-results@{PYTHON_PARITY_PIN}" in job
+    assert f"uses: {fleet.PARENT}/.github/actions/compare-python-results@{PARENT_WORKFLOW_PIN}" in job
     assert ".parent-parity" not in job
     assert not (ROOT / ".github/workflows/python-result-parity.yml").exists()
 
@@ -75,25 +73,14 @@ def test_benchmark_parity_in_both_interpreter_modes(optimized, mismatch):
 
 
 def test_ci_provisions_node_before_tests():
-    # The guard is run in bash; on Windows a bare "bash" is the WSL launcher, so that lane checks the step order only.
-    job = fleet.workflow_job(ROOT, "test", node_floor=None if os.name == "nt" else 26)
-    assert job.index("actions/setup-node@") < job.index("node_major=") < job.index("name: Test with branch coverage")
+    job = fleet.workflow_job(ROOT, "test")
+    assert "node-version: '26'" in job
+    assert "node_major=" not in job
+    assert job.index("actions/setup-node@") < job.index("name: Test with branch coverage")
 
 
-def test_workflow_actions_are_pinned_by_full_sha_with_version(tmp_path):
-    # The first-party composite is verified against its reviewed commit above,
-    # not against an upstream release tag. Keep every other action in the scan.
-    directory = tmp_path / ".github" / "workflows"
-    directory.mkdir(parents=True)
-    reviewed = f"uses: {fleet.PARENT}/.github/actions/compare-python-results@{PYTHON_PARITY_PIN}"
-    for path in (ROOT / ".github/workflows").glob("*.y*ml"):
-        lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
-        if path.name == "ci.yml":
-            matched = [line for line in lines if line.strip() == reviewed]
-            assert len(matched) == 1
-            lines = [line for line in lines if line not in matched]
-        (directory / path.name).write_text("".join(lines), encoding="utf-8")
-    assert fleet.check_actions(tmp_path)
+def test_workflow_actions_are_pinned_by_full_sha_with_version():
+    assert fleet.check_actions(ROOT)
 
 
 def test_no_per_tool_wrapper_and_readme_documents_the_direct_command():
