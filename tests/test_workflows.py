@@ -111,7 +111,7 @@ def test_ci_matrix_reports_and_documentation_stay_aligned():
     assert not (ROOT / '.github/workflows/python-result-parity.yml').exists()
     parity_job = workflow['jobs']['python-result-parity']
     assert parity_job['needs'] == 'changes'
-    assert parity_job['if'] == "${{ !cancelled() && (github.event_name == 'push' || (github.event_name == 'pull_request' && (needs.changes.result != 'success' || needs.changes.outputs.product_changed != 'false' || needs.changes.outputs.workflow_changed != 'false'))) }}"
+    assert parity_job['if'] == "${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'push' || (github.event_name == 'pull_request' && (needs.changes.result != 'success' || needs.changes.outputs.product_changed != 'false' || needs.changes.outputs.workflow_changed != 'false'))) }}"
     parity = parity_job['steps'][-1]
     assert parity['uses'] == 'myon-bioinformatics/myon-bioinformatics/.github/actions/compare-python-results@main'
     assert parity['with']['candidate-versions'].split() == ['3.12']
