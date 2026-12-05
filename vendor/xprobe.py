@@ -22,8 +22,9 @@ __all__ = ["search_text", "search_files", "boundary_cases", "run_cases",
            "openxml_relationship_target", "openxml_relationships",
            "python_import_references", "discover_import_references", "duplicate_python_symbols",
            "python_call_references", "discover_call_references",
-           "probe_reference_mutations", "relocation_probe", "rename_python_names",
-           "detection_metrics", "python_scope_bindings"]
+           "probe_reference_mutations", "verify_reference_mutation_receipt", "relocation_probe", "rename_python_names",
+           "python_scope_bindings", "relocation_factor_cases",
+           "python_ast_mutation_catalog"]
 
 
 
@@ -106,8 +107,6 @@ def _local_rename_sites(source, tree, original, names, scope):
                     isinstance(child, ast.Name) and child.id in names
                     for child in ast.walk(part.annotation)))):
             raise ValueError("scope rename cannot rewrite this binding or annotation")
-    if "\r" in original.replace("\r\n", ""):
-        raise ValueError("scoped rename requires LF or CRLF source")
     lines = original.split("\n")
     # AST columns are UTF-8 byte offsets; tokenizer columns are characters.
     return {(part.lineno, len(lines[part.lineno - 1].encode("utf-8")
@@ -123,7 +122,9 @@ def rename_python_names(source, names, *, max_bytes=32 * 1024 * 1024, scope=None
     function; parameters, nested scopes and special binders are not rewritten.
     Dynamic strings and attributes are not renamed in scoped mode. Target
     collisions (even outside the selected function) and unmatched AST sites
-    fail closed. This is not a general-purpose refactoring engine.
+    fail closed. Only LF and CRLF physical line endings are supported.
+    Bare CR is rejected because tokenizer and AST line handling can differ.
+    This is not a general-purpose refactoring engine.
     """
     import io
     import keyword
@@ -150,6 +151,11 @@ def rename_python_names(source, names, *, max_bytes=32 * 1024 * 1024, scope=None
     tree = ast.parse(source)
     encoding, _ = tokenize.detect_encoding(io.BytesIO(source).readline)
     original = source.decode(encoding)
+    # tokenize receives readline-delimited bytes, whereas ast.parse accepts
+    # bare CR as a physical newline. A NAME just after bare CR can be missed
+    # without making the edited source invalid. Reject before any edits.
+    if "\r" in original.replace("\r\n", ""):
+        raise ValueError("rename requires LF or CRLF source")
     selected = None if scope is None else _local_rename_sites(source, tree, original, names, scope)
     found = set()
     starts = [0]
@@ -243,6 +249,47 @@ def _delete_python_definitions(source, names):
         return candidate
     except SyntaxError as exc:
         raise ValueError("invalid Python definition deletion") from exc
+
+
+def relocation_factor_cases(factor_ids, *, seed=0, combination_count=32, max_order=2):
+    """Plan single-factor trials then reproducibly select declared combinations.
+
+    Factor IDs name caller-defined, internally coordinated changes; no
+    names, paths or dependencies are guessed. The caller composes each
+    plan and invokes relocation_probe. Selection completeness is not a
+    statement about execution or mutation effectiveness.
+    """
+    from hashlib import sha256
+    from itertools import combinations
+
+    if (not isinstance(factor_ids, (list, tuple)) or not 1 <= len(factor_ids) <= 12
+            or any(not isinstance(name, str)
+                   or re.fullmatch(r"[A-Za-z0-9_-]{1,64}", name) is None
+                   for name in factor_ids)
+            or len(set(factor_ids)) != len(factor_ids)):
+        raise ValueError("expected 1..12 unique explicit factor IDs")
+    if type(seed) is not int or not -(2**63) <= seed < 2**63:
+        raise ValueError("expected signed 64-bit integer seed")
+    if type(combination_count) is not int or not 0 <= combination_count <= 4095:
+        raise ValueError("combination_count must be an integer in 0..4095")
+    if type(max_order) is not int or not 1 <= max_order <= 12:
+        raise ValueError("max_order must be an integer in 1..12")
+    names = sorted(factor_ids)
+    combos = [group for size in range(2, min(max_order, len(names)) + 1)
+              for group in combinations(names, size)]
+    def order(group):
+        # Rank a stable serialization, not an interpreter-specific shuffle.
+        encoded = json.dumps([seed, *group], separators=(",", ":")).encode("ascii")
+        return sha256(encoded).digest(), group
+
+    selected = sorted(combos, key=order)[:combination_count]
+    cases = [(name,) for name in names] + selected
+    return {"schema": "xprobe-relocation-factors/1", "seed": seed,
+            "max_order": max_order, "combination_count": combination_count,
+            "candidate_total": len(names) + len(combos),
+            "selected_count": len(cases),
+            "all_candidates_selected": len(selected) == len(combos),
+            "cases": [{"id": "+".join(group), "factors": list(group)} for group in cases]}
 
 
 def relocation_probe(root, files, *, observe, max_bytes=32 * 1024 * 1024,
@@ -1643,145 +1690,190 @@ def run_cases(function, cases):
     return {"passed": all(r["passed"] for r in results), "results": results}
 
 
-def detection_metrics(cases, *, mutation_reports=(), manual_findings=()):
-    """Aggregate labeled detector observations and existing mutation receipts.
+def _evidence_sequence(value):
+    if not isinstance(value, (list, tuple)):
+        raise ValueError("expected an explicit sequence of evidence rows")
+    if len(value) > 10000:
+        raise ValueError("evidence row limit")
+    return value
 
-    Cases: id, kind (seeded/normal/recurrence/manual_replay), flagged (bool or
-    None for unobserved/error). Manual findings: id, prior_scan (missed/not_run),
-    regression_id (a positive replay case id or None). Mutation reports are
-    {id, report} pairs containing xprobe.reference-mutations/1 receipts.
-    Rates are fractions over conclusive trials; empty denominators are None.
-    Missing/unselected/error cases remain visible and cannot certify a pass.
-    Historical discoveries are counted separately from synthetic test misses.
-    No detector, case generator, storage engine or caller policy is inferred.
+
+def _validate_reference_mutation_receipt(report):
+    """Validate internal consistency of one receipt, without rating the detector."""
+    if not isinstance(report, dict) or report.get("schema") != "xprobe.reference-mutations/2":
+        raise ValueError("invalid mutation receipt schema")
+    if (type(report.get("seed")) is not int
+            or not isinstance(report.get("source_sha256"), str)
+            or re.fullmatch(r"[0-9a-f]{64}", report["source_sha256"]) is None
+            or not isinstance(report.get("plan_sha256"), str)
+            or re.fullmatch(r"[0-9a-f]{64}", report["plan_sha256"]) is None):
+        raise ValueError("invalid mutation source, plan or seed evidence")
+    counts = [report.get(name) for name in
+              ("detected", "survived", "errors", "candidate_total", "selected_count")]
+    if any(type(v) is not int or v < 0 for v in counts):
+        raise ValueError("invalid mutation counts")
+    d, s, e, t, n = counts
+    rows = _evidence_sequence(report.get("mutations"))
+    statuses = [m.get("status") if isinstance(m, dict) else None for m in rows]
+    if (d + s + e != n or n > t or len(rows) != n
+            or statuses.count("detected") != d or statuses.count("survived") != s
+            or statuses.count("error") != e):
+        raise ValueError("inconsistent mutation counts")
+    # Coverage counts distinct declared rule/site trials, not merely rows.
+    # Different rules may legitimately yield the same mutant digest.
+    sites = set()
+    for mutation in rows:
+        rule, offset = mutation.get("rule"), mutation.get("offset")
+        error = mutation.get("error_type")
+        if (type(rule) is not int or rule < 0 or type(offset) is not int or offset < 0
+                or (rule, offset) in sites):
+            raise ValueError("invalid or duplicate mutation site")
+        if ("error_type" not in mutation
+                or (mutation["status"] == "error" and
+                    (not isinstance(error, str) or not error))
+                or (mutation["status"] != "error" and error is not None)):
+            raise ValueError("inconsistent mutation error evidence")
+        if (any(type(mutation.get(field)) is not int or mutation[field] < 1
+                for field in ("line", "column"))
+                or not isinstance(mutation.get("mutant_sha256"), str)
+                or re.fullmatch(r"[0-9a-f]{64}", mutation["mutant_sha256"]) is None):
+            raise ValueError("invalid mutation location or digest evidence")
+        sites.add((rule, offset))
+    if report.get("all_candidates_selected") is not (n > 0 and n == t):
+        raise ValueError("inconsistent mutation selection completeness")
+    baseline = report.get("baseline")
+    missing = report.get("missing_rules")
+    if not isinstance(baseline, dict) or not isinstance(missing, list):
+        raise ValueError("missing mutation baseline evidence")
+    if (not {"accepted", "error_type"} <= baseline.keys()
+            or (baseline["accepted"] is not None and type(baseline["accepted"]) is not bool)
+            or (baseline["accepted"] is None and
+                (not isinstance(baseline["error_type"], str) or not baseline["error_type"]))
+            or (baseline["accepted"] is not None and baseline["error_type"] is not None)):
+        raise ValueError("inconsistent mutation baseline evidence")
+    if (any(type(rule) is not int or rule < 0 for rule in missing)
+            or len(set(missing)) != len(missing)):
+        raise ValueError("invalid missing mutation rules")
+    baseline_ok = baseline["accepted"] is True
+    if n and (not baseline_ok or missing):
+        raise ValueError("mutation trials without accepted baseline")
+    expected_pass = bool(baseline_ok and not missing and t and n == t and d == n)
+    expected_status = ("incomplete" if baseline["error_type"] else
+                       "baseline_rejected" if not baseline_ok else
+                       "missing_reference" if not t or missing else
+                       "incomplete" if e else "survived" if s else
+                       "detected" if n == t else "incomplete")
+    if report.get("passed") is not expected_pass or report.get("status") != expected_status:
+        raise ValueError("inconsistent mutation outcome summary")
+
+
+def verify_reference_mutation_receipt(report, *, context):
+    """Validate a receipt against independently supplied source and trial plan.
+
+    Returns None for consistent evidence (including failures, errors and
+    incomplete samples); raises ValueError for malformed or mismatched evidence.
+    Context is required. No detector is run, no input is modified, and no rate
+    or aggregate pass/fail judgment is produced. This establishes consistency,
+    not authenticity of execution or truthfulness of the recorded verdicts.
     """
-    def sequence(value):
-        if not isinstance(value, (list, tuple)):
-            raise ValueError("expected an explicit sequence of evidence rows")
-        if len(value) > 10000:
-            raise ValueError("evidence row limit")
-        return value
-
-    def identity(row, seen):
-        if not isinstance(row, dict):
-            raise ValueError("evidence row must be an object")
-        key = row.get("id")
-        if not isinstance(key, str) or not key.strip() or key in seen:
-            raise ValueError("missing or duplicate evidence id")
-        seen.add(key)
-        return key
-
-    def fraction(numerator, denominator, total):
-        return {"numerator": numerator, "denominator": denominator, "total": total,
-                "inconclusive": total - denominator,
-                "rate": numerator / denominator if denominator else None}
-
-    groups = {kind: [] for kind in ("seeded", "normal", "recurrence", "manual_replay")}
-    ids, by_id = set(), {}
-    for row in sequence(cases):
-        key = identity(row, ids)
-        kind, flag = row.get("kind"), row.get("flagged")
-        if (not isinstance(kind, str) or kind not in groups or "flagged" not in row
-                or (flag is not None and type(flag) is not bool)):
-            raise ValueError("invalid detection case")
-        groups[kind].append(flag)
-        by_id[key] = (kind, flag)
-
-    def observed_rate(kind):
-        values = groups[kind]
-        return fraction(sum(v is True for v in values),
-                        sum(v is not None for v in values), len(values))
-
-    metrics = {"deliberate_detection": observed_rate("seeded"),
-               "false_positive": observed_rate("normal"),
-               "recurrence_detection": observed_rate("recurrence")}
-    detected = survived = errors = candidates = selected = 0
-    incomplete_reports = []
-    report_ids = set()
-    for row in sequence(mutation_reports):
-        key = identity(row, report_ids)
-        report = row.get("report")
-        if not isinstance(report, dict) or report.get("schema") != "xprobe.reference-mutations/1":
-            raise ValueError("invalid mutation receipt schema")
-        counts = [report.get(name) for name in
-                  ("detected", "survived", "errors", "candidate_total", "selected_count")]
-        if any(type(v) is not int or v < 0 for v in counts):
-            raise ValueError("invalid mutation counts")
-        d, s, e, t, n = counts
-        rows = sequence(report.get("mutations"))
-        statuses = [m.get("status") if isinstance(m, dict) else None for m in rows]
-        if (d + s + e != n or n > t or len(rows) != n
-                or statuses.count("detected") != d or statuses.count("survived") != s
-                or statuses.count("error") != e):
-            raise ValueError("inconsistent mutation counts")
-        baseline = report.get("baseline")
-        missing = report.get("missing_rules")
-        if not isinstance(baseline, dict) or not isinstance(missing, list):
-            raise ValueError("missing mutation baseline evidence")
-        baseline_ok = baseline.get("accepted") is True and baseline.get("error_type") is None
-        if n and (not baseline_ok or missing):
-            raise ValueError("mutation trials without accepted baseline")
-        if not (baseline_ok and not missing and t and n == t and not e
-                and report.get("all_candidates_selected") is True):
-            incomplete_reports.append(key)
-        detected += d
-        survived += s
-        errors += e
-        candidates += t
-        selected += n
-    metrics["mutation_detection"] = fraction(detected, detected + survived, candidates)
-    metrics["mutation_detection"].update(selected=selected, errors=errors,
-                                         unselected=candidates - selected)
-
-    manual_ids, pending, confirmed_misses, unobserved = set(), [], 0, 0
-    for row in sequence(manual_findings):
-        key = identity(row, manual_ids)
-        prior = row.get("prior_scan")
-        if prior not in ("missed", "not_run"):
-            raise ValueError("manual discovery requires explicit prior scan status")
-        confirmed_misses += prior == "missed"
-        unobserved += prior == "not_run"
-        regression = row.get("regression_id")
-        if regression is not None and (not isinstance(regression, str) or regression not in by_id
-                                       or by_id[regression][0] == "normal"):
-            raise ValueError("unknown or nonpositive manual regression case")
-        if regression is None or by_id[regression][1] is not True:
-            pending.append(key)
-    metrics["manual_discoveries"] = {
-        "count": len(manual_ids), "confirmed_prior_misses": confirmed_misses,
-        "prior_scan_not_run": unobserved, "covered": len(manual_ids) - len(pending),
-        "pending_regressions": sorted(pending),
-    }
-    rated = [metrics[k] for k in ("deliberate_detection", "false_positive",
-                                 "recurrence_detection", "mutation_detection")]
-    complete = (all(m["denominator"] and not m["inconclusive"] for m in rated)
-                and not incomplete_reports
-                and all(v is not None for v in groups["manual_replay"]))
-    passed = (complete and not pending and all(v is True for v in groups["manual_replay"])
-              and metrics["false_positive"]["numerator"] == 0
-              and all(m["numerator"] == m["denominator"] for m in
-                      (metrics["deliberate_detection"], metrics["recurrence_detection"],
-                       metrics["mutation_detection"])))
-    return {"schema": "xprobe-detection-metrics/1", "complete": bool(complete),
-            "passed": bool(passed), "metrics": metrics,
-            "incomplete_mutation_reports": sorted(incomplete_reports)}
+    _validate_reference_mutation_receipt(report)
+    _verify_reference_mutation_context(report, context)
 
 
-def probe_reference_mutations(source, *, replacements, check, seed=0, count=32,
-                              max_bytes=1_000_000, max_candidates=10000):
-    """Replay single-site literal reference mutations against a caller's check.
+def python_ast_mutation_catalog(source, *, max_bytes=1_000_000,
+                                max_candidates=10000, max_output_bytes=64 * 1024 * 1024):
+    """Generate bounded, exhaustive single-site AST faults without executing source.
 
-    Each (current, replacement) pair is an explicit fault hypothesis, not an
-    inferred rename. The check must return True for acceptance and False for
-    rejection. Exceptions are incomplete evidence, never a detected mutant.
-    A fully detected sample is still incomplete if candidates were not selected.
-    The original source is immutable; no checkout writes or execution by this
-    function. The caller owns the check's effects and runtime.
+    Postorder sites: flip one comparison (==, !=, in, not in, is, is not),
+    remove logical not, change a string's final character (empty becomes X),
+    increment an integer literal return (including bool, as int). Preserve the
+    module docstring and __main__ guard comparisons/not. Other docstrings
+    remain candidates. The source is parsed once for site discovery, not once
+    per candidate. Equivalent means equal reparsed AST, not semantic equivalence.
+    Limits fail closed; callers own execution, scoring and test isolation.
     """
-    from hashlib import sha256
+    if not isinstance(source, str):
+        raise TypeError("source must be str")
+    for name, limit in (("max_bytes", max_bytes), ("max_candidates", max_candidates),
+                        ("max_output_bytes", max_output_bytes)):
+        _limit(limit, name)
+    if len(source.encode("utf-8")) > max_bytes:
+        raise ValueError("source exceeds byte limit")
+    tree = ast.parse(source)
+    doc = tree.body[0].value if tree.body and isinstance(tree.body[0], ast.Expr) else None
+    flips = {ast.Eq: ast.NotEq, ast.NotEq: ast.Eq, ast.In: ast.NotIn,
+             ast.NotIn: ast.In, ast.Is: ast.IsNot, ast.IsNot: ast.Is}
+    sites = []
 
-    if not isinstance(source, str) or not callable(check):
-        raise TypeError("expected source text and a callable check")
+    def main_guard(node):
+        return any(isinstance(part, ast.Constant) and part.value == "__main__"
+                   for part in ast.walk(node))
+
+    def visit(node, owner=None, key=None):
+        for field, value in ast.iter_fields(node):
+            if isinstance(value, ast.AST):
+                visit(value, node, field)
+            elif isinstance(value, list):
+                for index, item in enumerate(value):
+                    if isinstance(item, ast.AST):
+                        visit(item, value, index)
+        kind, replacement = None, None
+        if (isinstance(node, ast.Compare) and len(node.ops) == 1
+                and type(node.ops[0]) in flips and not main_guard(node)):
+            kind = "compare"
+            replacement = ast.Compare(left=node.left, ops=[flips[type(node.ops[0])]()],
+                                      comparators=node.comparators)
+        elif isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not) and not main_guard(node):
+            kind, replacement = "not", node.operand
+        elif (isinstance(node, ast.Constant) and isinstance(node.value, str)
+              and node.value != "__main__" and node is not doc):
+            kind = "constant"
+            tail = "Y" if node.value.endswith("X") else "X"
+            replacement = ast.Constant(value=node.value[:-1] + tail)
+        elif (isinstance(node, ast.Return) and isinstance(node.value, ast.Constant)
+              and isinstance(node.value.value, int)):
+            kind = "return"
+            replacement = ast.Return(value=ast.Constant(value=node.value.value + 1))
+        if kind is not None:
+            if len(sites) >= max_candidates:
+                raise ValueError("mutation candidate limit exceeded")
+            if kind != "not":
+                replacement = ast.fix_missing_locations(ast.copy_location(replacement, node))
+            sites.append((kind, owner, key, node, replacement))
+
+    def put(owner, key, value):
+        if isinstance(owner, list):
+            owner[key] = value
+        else:
+            setattr(owner, key, value)
+
+    visit(tree)
+    original = ast.dump(tree, include_attributes=False)
+    mutants, equivalent, output_bytes = [], 0, 0
+    for index, (kind, owner, key, node, replacement) in enumerate(sites):
+        put(owner, key, replacement)
+        try:
+            changed = ast.unparse(tree) + "\n"
+        finally:
+            put(owner, key, node)
+        output_bytes += len(changed.encode("utf-8"))
+        if output_bytes > max_output_bytes:
+            raise ValueError("mutation output byte limit exceeded")
+        if ast.dump(ast.parse(changed), include_attributes=False) == original:
+            equivalent += 1
+        else:
+            mutants.append({"name": f"{kind}-{index}", "kind": kind,
+                            "index": index, "source": changed})
+    return {"schema": "xprobe.python-ast-mutations/1",
+            "kinds": [site[0] for site in sites], "equivalent": equivalent,
+            "mutants": mutants}
+
+
+def _reference_mutation_plan(source, *, replacements, seed, count,
+                             max_bytes=1_000_000, max_candidates=10000):
+    """Validate and select literal sites without executing a detector."""
+    if not isinstance(source, str):
+        raise TypeError("expected source text")
     if type(seed) is not int or type(count) is not int or not 1 <= count <= 1000:
         raise ValueError("expected integer seed and count in 1..1000")
     _limit(max_bytes, "max_bytes")
@@ -1812,7 +1904,84 @@ def probe_reference_mutations(source, *, replacements, check, seed=0, count=32,
             if len(raw) - len(current.encode("utf-8")) + len(replacement.encode("utf-8")) > max_bytes:
                 raise ValueError("mutant exceeds byte limit")
             candidates.append((index, pos))
-            pos = source.find(current, pos + len(current))
+            # Each start offset is an independent single-site hypothesis, even
+            # when its literal overlaps another candidate.
+            pos = source.find(current, pos + 1)
+    random.Random(seed).shuffle(candidates)
+    return raw, rules, candidates, missing
+
+
+def _reference_mutation_plan_digest(rules, *, seed, count, max_bytes, max_candidates):
+    """Bind every declared rule and limit, even when no trial is executed."""
+    from hashlib import sha256
+
+    plan = {"replacements": rules, "seed": seed, "count": count,
+            "max_bytes": max_bytes, "max_candidates": max_candidates}
+    return sha256(json.dumps(plan, sort_keys=True, separators=(",", ":"),
+                             ensure_ascii=True).encode("ascii")).hexdigest()
+
+
+def _reference_mutation_value(source, rules, index, pos):
+    from hashlib import sha256
+
+    current, replacement = rules[index]
+    mutant = source[:pos] + replacement + source[pos + len(current):]
+    return mutant, {
+        "rule": index, "offset": pos, "line": source.count("\n", 0, pos) + 1,
+        "column": pos - source.rfind("\n", 0, pos),
+        "mutant_sha256": sha256(mutant.encode("utf-8")).hexdigest(),
+    }
+
+
+def _verify_reference_mutation_context(report, context):
+    """Bind a structurally checked receipt to a caller-owned source and plan."""
+    from hashlib import sha256
+
+    required = {"source", "replacements", "seed", "count"}
+    if (not isinstance(context, dict) or not required <= context.keys()
+            or context.keys() - required - {"max_bytes", "max_candidates"}):
+        raise ValueError("invalid mutation context: source, replacements, seed and count required")
+    raw, rules, candidates, missing = _reference_mutation_plan(**context)
+    if (report["source_sha256"] != sha256(raw).hexdigest()
+            or report["seed"] != context["seed"]):
+        raise ValueError("mutation source or seed does not match context")
+    plan_digest = _reference_mutation_plan_digest(
+        rules, seed=context["seed"], count=context["count"],
+        max_bytes=context.get("max_bytes", 1_000_000),
+        max_candidates=context.get("max_candidates", 10000))
+    if report["plan_sha256"] != plan_digest:
+        raise ValueError("mutation declared plan digest does not match context")
+    if report["candidate_total"] != len(candidates) or report["missing_rules"] != missing:
+        raise ValueError("mutation candidate plan does not match context")
+    selected = (candidates[:context["count"]]
+                if report["baseline"]["accepted"] is True and not missing else [])
+    if report["selected_count"] != len(selected):
+        raise ValueError("mutation selection does not match context")
+    for observed, (index, pos) in zip(report["mutations"], selected):
+        _, expected = _reference_mutation_value(context["source"], rules, index, pos)
+        if any(observed.get(key) != value for key, value in expected.items()):
+            raise ValueError("mutation trial does not match context")
+
+
+def probe_reference_mutations(source, *, replacements, check, seed=0, count=32,
+                              max_bytes=1_000_000, max_candidates=10000):
+    """Replay single-site literal reference mutations against a caller's check.
+
+    Each (current, replacement) pair is an explicit fault hypothesis, not an
+    inferred rename. Overlapping occurrences are separate candidate sites.
+    The check must return True for acceptance and False for
+    rejection. Exceptions are incomplete evidence, never a detected mutant.
+    A fully detected sample is still incomplete if candidates were not selected.
+    The original source is immutable; no checkout writes or execution by this
+    function. The caller owns the check's effects and runtime.
+    """
+    from hashlib import sha256
+
+    if not isinstance(source, str) or not callable(check):
+        raise TypeError("expected source text and a callable check")
+    raw, rules, candidates, missing = _reference_mutation_plan(
+        source, replacements=replacements, seed=seed, count=count,
+        max_bytes=max_bytes, max_candidates=max_candidates)
 
     def checked(value):
         outcome = check(value)
@@ -1824,12 +1993,11 @@ def probe_reference_mutations(source, *, replacements, check, seed=0, count=32,
         result = run_cases(checked, [{"name": name, "value": value, "expected": expected}])
         return result["results"][0]
 
-    def digest(text):
-        return sha256(text.encode("utf-8")).hexdigest()
-
+    plan_digest = _reference_mutation_plan_digest(
+        rules, seed=seed, count=count, max_bytes=max_bytes, max_candidates=max_candidates)
     baseline = observe("baseline", source, True)
-    report = {"schema": "xprobe.reference-mutations/1", "seed": seed,
-              "source_sha256": sha256(raw).hexdigest(),
+    report = {"schema": "xprobe.reference-mutations/2", "seed": seed,
+              "source_sha256": sha256(raw).hexdigest(), "plan_sha256": plan_digest,
               "candidate_total": len(candidates), "missing_rules": missing,
               "selected_count": 0, "all_candidates_selected": False,
               "baseline": {"accepted": baseline["value"], "error_type": baseline["error_type"]},
@@ -1842,20 +2010,13 @@ def probe_reference_mutations(source, *, replacements, check, seed=0, count=32,
         report["status"] = "missing_reference"
         return report
 
-    random.Random(seed).shuffle(candidates)
     selected = candidates[:count]
     for index, pos in selected:
-        current, replacement = rules[index]
-        mutant = source[:pos] + replacement + source[pos + len(current):]
+        mutant, trial = _reference_mutation_value(source, rules, index, pos)
         result = observe(f"{index}:{pos}", mutant, False)
         status = ("error" if result["error_type"] else
                   "detected" if result["passed"] else "survived")
-        report["mutations"].append({
-            "rule": index, "offset": pos, "line": source.count("\n", 0, pos) + 1,
-            "column": pos - source.rfind("\n", 0, pos),
-            "mutant_sha256": digest(mutant), "status": status,
-            "error_type": result["error_type"],
-        })
+        report["mutations"].append(dict(trial, status=status, error_type=result["error_type"]))
         report["errors" if status == "error" else status] += 1
     report["selected_count"] = len(selected)
     report["all_candidates_selected"] = len(selected) == len(candidates)
@@ -4012,8 +4173,6 @@ def main(argv=None):
                         help="--duplicate-symbols: retain exact names or normalize declared identifiers")
     modes.add_argument("--retired-import", action="append", metavar="NAME",
                        help="Find explicit references to an old dotted import name; repeat for OR (0 clean, 1 findings, 2 incomplete)")
-    modes.add_argument("--detection-metrics", metavar="FILE",
-                       help="Aggregate explicit detector evidence JSON; 0 pass, 1 findings, 2 incomplete")
     modes.add_argument("--call-reference", action="append", metavar="NAME",
                        help="Find exact Python call spellings; repeat for OR (0 clean, 1 findings, 2 incomplete)")
     parser.add_argument("--argument-pattern", action="append", metavar="GLOB",
@@ -4084,27 +4243,6 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.text_report and args.read_text_file is None:
         parser.error("--text-report requires --read-text")
-    if args.detection_metrics is not None:
-        try:
-            _limit(args.max_bytes, "max_bytes")
-            if args.detection_metrics == "-":
-                raw = sys.stdin.buffer.read(args.max_bytes + 1)
-            else:
-                with open(args.detection_metrics, "rb") as stream:
-                    raw = stream.read(args.max_bytes + 1)
-            if len(raw) > args.max_bytes:
-                raise ValueError("detection evidence exceeds max_bytes")
-            evidence = json.loads(raw)
-            if not isinstance(evidence, dict) or evidence.get("schema") != "xprobe-detection-evidence/1":
-                raise ValueError("invalid detection evidence schema")
-            report = detection_metrics(evidence["cases"],
-                                       mutation_reports=evidence["mutation_reports"],
-                                       manual_findings=evidence["manual_findings"])
-        except (OSError, ValueError, TypeError, KeyError, RecursionError) as error:
-            print(type(error).__name__, file=sys.stderr)
-            return 2
-        print(json.dumps(report, ensure_ascii=True, sort_keys=True, indent=2))
-        return 2 if not report["complete"] else (0 if report["passed"] else 1)
     if args.xml_inventory is not None:
         try:
             _limit(args.max_bytes, "max_bytes")
