@@ -4,11 +4,11 @@ Importing this module performs no I/O. Probes execute only caller-supplied
 callables, and are not a sandbox or a timeout mechanism.
 """
 
-import ast, codecs, errno, fnmatch, importlib, importlib.util, json, os, random, re, stat, unicodedata, xml.etree.ElementTree as ET
+import ast, codecs, fnmatch, importlib, importlib.util, json, os, random, re, stat, unicodedata, xml.etree.ElementTree as ET
 from pathlib import Path
 
 __version__ = "0.4.0"
-__all__ = ["search_text", "search_files", "boundary_cases", "run_cases", "resource_probe",
+__all__ = ["search_text", "search_files", "boundary_cases", "run_cases", "timed_call", "resource_probe",
            "inspect_text", "inspect_environment", "scan_config",
            "known_bad_cases", "generate_cases", "corpus_to_json",
            "corpus_from_json", "merge_cases", "cases_from_junit", "main",
@@ -124,6 +124,8 @@ def rename_python_names(source, names, *, max_bytes=32 * 1024 * 1024, scope=None
     collisions (even outside the selected function) and unmatched AST sites
     fail closed. Only LF and CRLF physical line endings are supported.
     Bare CR is rejected because tokenizer and AST line handling can differ.
+    Both the source and candidate must compile without execution; invalid
+    rename configurations are rejected before any relocation observation.
     This is not a general-purpose refactoring engine.
     """
     import io
@@ -148,7 +150,11 @@ def rename_python_names(source, names, *, max_bytes=32 * 1024 * 1024, scope=None
     if len(set(names.values())) != len(names) or set(names) & set(names.values()):
         raise ValueError("overlapping or duplicate rename targets")
 
-    tree = ast.parse(source)
+    try:
+        tree = ast.parse(source)
+        compile(tree, "<xprobe-rename-source>", "exec", dont_inherit=True)
+    except SyntaxError as exc:
+        raise ValueError("rename source does not compile") from exc
     encoding, _ = tokenize.detect_encoding(io.BytesIO(source).readline)
     original = source.decode(encoding)
     # tokenize receives readline-delimited bytes, whereas ast.parse accepts
@@ -199,7 +205,12 @@ def rename_python_names(source, names, *, max_bytes=32 * 1024 * 1024, scope=None
     result = "".join(pieces).encode(encoding)
     if len(result) > max_bytes:
         raise ValueError("mutated source exceeds max_bytes")
-    ast.parse(result)
+    # AST parsing alone accepts some compiler-invalid names (e.g. an
+    # assignment to __debug__) and unknown __future__ features.
+    try:
+        compile(result, "<xprobe-rename-candidate>", "exec", dont_inherit=True)
+    except SyntaxError as exc:
+        raise ValueError("rename candidate does not compile") from exc
     return result
 
 
@@ -297,7 +308,10 @@ def relocation_probe(root, files, *, observe, max_bytes=32 * 1024 * 1024,
                      python_rename_scopes=None):
     """Compare observations of a declared file set at two physical placements.
 
-    files maps original POSIX-relative file names to relocated names.
+    files maps original portable POSIX-relative file names to relocated names.
+    Windows device names, invalid characters, trailing dot/space components,
+    and inconsistent case spellings of shared directories are rejected on
+    every host before either observation.
     observe(workspace, placements) receives a fresh temporary directory and
     original-name -> absolute staged Path mapping; return comparable bytes.
     A raised Exception denotes a failed execution. A baseline failure is not
@@ -331,22 +345,42 @@ def relocation_probe(root, files, *, observe, max_bytes=32 * 1024 * 1024,
     if not callable(observe):
         raise TypeError("observe must be callable")
 
+    # A portable subset of POSIX-relative paths: Win32 device names and
+    # trailing dot/space aliases are not ordinary filesystem destinations.
+    devices = {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"} | {
+        prefix + digit for prefix in ("COM", "LPT") for digit in "123456789¹²³"
+    }
+
     def parts(name):
-        if not isinstance(name, str) or "\\" in name or ":" in name or "\x00" in name:
+        if not isinstance(name, str):
             raise ValueError("expected POSIX-relative file name")
         result = tuple(name.split("/"))
         if any(part in ("", ".", "..") for part in result):
             raise ValueError("expected POSIX-relative file name")
+        for part in result:
+            if (part.endswith((".", " "))
+                    or any(ord(char) < 32 or char in '<>:"\\|?*' for char in part)
+                    or part.partition(".")[0].rstrip(" ").upper() in devices):
+                raise ValueError("nonportable file placement")
         return result
 
     def validate_layout(names):
         seen = set()
+        directories = {}
         for name in names:
-            key = tuple(part.casefold() for part in parts(name))
+            spelling = parts(name)
+            # Canonical equivalents can alias even on case-sensitive APFS.
+            # Keep the caller's spelling in paths; normalize only for comparison.
+            key = tuple(unicodedata.normalize("NFD", unicodedata.normalize("NFD", part).casefold())
+                        for part in spelling)
             if key in seen:
                 raise ValueError("duplicate file placement")
             seen.add(key)
-        if any(key[:i] in seen for key in seen for i in range(1, len(key))):
+            for i in range(1, len(key)):
+                prefix = key[:i]
+                if directories.setdefault(prefix, spelling[:i]) != spelling[:i]:
+                    raise ValueError("ambiguous directory spelling")
+        if seen & directories.keys():
             raise ValueError("file placement conflicts with a directory")
 
     validate_layout(files)
@@ -1690,6 +1724,24 @@ def run_cases(function, cases):
     return {"passed": all(r["passed"] for r in results), "results": results}
 
 
+def timed_call(call):
+    """Return (result, elapsed_ns) for exactly one untraced synchronous call.
+
+    The caller supplies the workload, order, validation and missingness policy.
+    Exceptions propagate; there is no retry, allocation trace or aggregation.
+    """
+    import time, tracemalloc
+
+    if tracemalloc.is_tracing():
+        raise RuntimeError("timing requires inactive tracemalloc")
+    start = time.perf_counter_ns()
+    result = call()
+    elapsed = time.perf_counter_ns() - start
+    if tracemalloc.is_tracing():
+        raise RuntimeError("workload started tracemalloc during timing")
+    return result, elapsed
+
+
 def resource_probe(call, *, check, input_bytes, max_peak_bytes, timing_repeats=0):
     """Measure an explicit in-process workload and check its result and peak.
 
@@ -1698,7 +1750,6 @@ def resource_probe(call, *, check, input_bytes, max_peak_bytes, timing_repeats=0
     Timings are separate untraced calls (caller controls repeatability/warmth).
     No RSS, isolation, timeout, hard memory cap, ratio or implicit output size.
     """
-    import time
     import tracemalloc
 
     if not callable(call) or not callable(check):
@@ -1730,13 +1781,7 @@ def resource_probe(call, *, check, input_bytes, max_peak_bytes, timing_repeats=0
 
     wall_ns = []
     for _ in range(timing_repeats):
-        if tracemalloc.is_tracing():
-            raise RuntimeError("timing requires inactive tracemalloc")
-        start = time.perf_counter_ns()
-        result = call()
-        elapsed = time.perf_counter_ns() - start
-        if tracemalloc.is_tracing():
-            raise RuntimeError("workload started tracemalloc during timing")
+        result, elapsed = timed_call(call)
         wall_ns.append(elapsed)
         semantic_passed = checked(result) and semantic_passed
         del result
@@ -2863,98 +2908,28 @@ def _decode_node_process_bytes(data):
     return data.decode("utf-8", errors="replace")
 
 
-def _node_backend_error(exc, package, node):
-    """Map vendored ``NodeNotFoundError`` to legacy ``load_*`` exception types."""
-    message = str(exc)
-    if node is not None and "node executable not found: " in message:
-        path = os.fspath(node)
-        raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), path) from exc
-    # The shared launcher collapses rejected PATH candidates into not-found.
-    # Probe that same candidate explicitly to retain the useful version error.
-    if node is None and "node executable not found" in message:
-        import shutil
-        discovered = shutil.which("node")
-        if discovered:
-            launcher = _njs_launch_module()
-            try:
-                launcher.resolve_node(node=discovered, env_var=None)
-            except launcher.NodeNotFoundError as probe_exc:
-                message = str(probe_exc)
-    version = re.search(r"must be \d+ or newer \(found (\d+)\)", message)
-    if version is not None:
-        raise RuntimeError(
-            f"needs Node 26+ with {package} (npm i --no-save {package}); "
-            f"found Node {version.group(1)}"
-        ) from exc
-    raise RuntimeError(
-        f"needs Node 26+ with {package} (npm i --no-save {package}); node not found"
-    ) from exc
-
-
-def _map_njs_launch_error(exc, command, timeout):
-    """Map vendored ``LaunchError`` to legacy ``load_*`` subprocess shapes."""
-    import subprocess
-
-    if exc.code == "ELAUNCHSTDINCLOSED":
-        status = exc.status if exc.status is not None else -1
-        return subprocess.CompletedProcess(command, status, exc.stdout, exc.stderr)
-    if exc.code == "ELAUNCHFAILURE" and "timed out" in str(exc):
-        raise subprocess.TimeoutExpired(
-            cmd=command,
-            timeout=timeout,
-            output=exc.stdout,
-            stderr=exc.stderr,
-        ) from exc
-    raise exc
-
-
-def _xprobe_node_run(target, *args, timeout=30, **kwargs):
-    njs_launch = _njs_launch_module()
-    run_kwargs = dict(kwargs)
-    node = run_kwargs.pop("node", None)
-    env_var = run_kwargs.pop("env_var", None)
-    run_kwargs.pop("probe", None)
-    executable = njs_launch.resolve_node(node=node, env_var=env_var)
-    command = njs_launch.node_command(
-        target, *args, node=executable, probe=False, env_var=env_var
-    )
-    try:
-        return njs_launch.run(
-            target,
-            *args,
-            timeout=timeout,
-            node=executable,
-            probe=False,
-            env_var=env_var,
-            **run_kwargs,
-        )
-    except njs_launch.LaunchError as exc:
-        return _map_njs_launch_error(exc, command, timeout)
-
-
 def _node_load(kind, text, node, timeout):
     if not isinstance(text, str):
         raise TypeError("text must be a string")
     if kind not in ("yaml-failsafe", "yaml-core"):
         raise ValueError("unknown YAML reader")
-    package = "js-yaml"
     njs_launch = _njs_launch_module()
     try:
-        done = _xprobe_node_run(
-            "-e", _NODE_LOADER, kind, input=text, node=node, timeout=timeout, check=False
-        )
-    except njs_launch.NodeNotFoundError as exc:
-        _node_backend_error(exc, package, node)
-    if done.returncode:
-        reason = _decode_node_process_bytes(done.stderr).strip()
+        done = njs_launch.run("-e", _NODE_LOADER, kind, input=text, node=node, env_var=None,
+                              timeout=timeout, check=False)
+        status, out, err = done.returncode, done.stdout, done.stderr
+    except njs_launch.LaunchError as exc:
+        if exc.code != "ELAUNCHSTDINCLOSED":  # the loader may finish before reading all input
+            raise
+        status, out, err = (-1 if exc.status is None else exc.status), exc.stdout, exc.stderr
+    if status:
+        reason = _decode_node_process_bytes(err).strip()
         if reason.startswith("missing:"):
-            raise RuntimeError(
-                f"needs Node 26+ with {package} (npm i --no-save {package}): {reason[8:][:200]}"
-            )
+            raise RuntimeError(f"needs js-yaml (npm i --no-save js-yaml): {reason[8:][:200]}")
         raise ValueError(
             f"invalid {kind.split('-')[0].upper()}: {reason.removeprefix('parse:')[:300]}"
         )
-    return json.loads(_decode_node_process_bytes(done.stdout))
+    return json.loads(_decode_node_process_bytes(out))
 
 
 def load_toml(text):
@@ -3197,13 +3172,16 @@ _PORTABILITY_ERRORS = ("too_new", "removed", "unparsable")
 _PORTABILITY_SKIP = {".git", "node_modules", ".venv", "venv", "__pycache__", "build", "dist", ".tox"}
 
 
-def _guarded_imports(tree):
-    """Import nodes the code guards: inside ``try`` blocks whose handlers catch ImportError
-    (or broader), or under ``if sys.version_info ...`` checks."""
-    guarded = set()
-    for node in ast.walk(tree):
+def _walk_import_guards(tree):
+    """Yield nodes in ast.walk order with inherited import-guard status."""
+    from collections import deque
+
+    pending = deque([(tree, False)])
+    while pending:
+        node, guarded = pending.popleft()
+        yield node, guarded
         bodies = []
-        if isinstance(node, ast.Try):
+        if not guarded and isinstance(node, ast.Try):
             names = set()
             for handler in node.handlers:
                 kinds = handler.type.elts if isinstance(handler.type, ast.Tuple) else [handler.type]
@@ -3212,12 +3190,12 @@ def _guarded_imports(tree):
                     names.add("ImportError")
             if names & {"ImportError", "ModuleNotFoundError", "Exception", "BaseException"}:
                 bodies = node.body
-        elif isinstance(node, ast.If) and any(isinstance(n, ast.Attribute) and n.attr == "version_info"
+        elif not guarded and isinstance(node, ast.If) and any(isinstance(n, ast.Attribute) and n.attr == "version_info"
                                               for n in ast.walk(node.test)):
             bodies = node.body + node.orelse
-        for child in bodies:
-            guarded |= {id(n) for n in ast.walk(child)}
-    return guarded
+        guarded_children = {id(child) for child in bodies}
+        pending.extend((child, guarded or id(child) in guarded_children)
+                       for child in ast.iter_child_nodes(node))
 
 
 _SUBPROCESS_TEXT = {"run", "check_output", "Popen", "call", "check_call"}
@@ -3309,8 +3287,7 @@ def portability_findings(root=".", *, min_python=None, max_python=(3, 14), local
             findings.append({"path": label, "line": getattr(error, "lineno", None) or 1, "kind": "unparsable",
                              "detail": type(error).__name__})
             continue
-        guarded = _guarded_imports(tree)
-        for node in ast.walk(tree):
+        for node, guarded in _walk_import_guards(tree):
             if locale_io and (why := _locale_io(node)):
                 findings.append({"path": label, "line": node.lineno, "kind": "locale_io", "detail": why})
                 continue
@@ -3320,13 +3297,13 @@ def portability_findings(root=".", *, min_python=None, max_python=(3, 14), local
                 modules = [node.module] + [f"{node.module}.{a.name}" for a in node.names]
             else:
                 continue
-            if id(node) in guarded:
+            if guarded:
                 continue
-            top = modules[0].split(".")[0]
-            removed = _REMOVED_IN.get(top)
-            if removed and removed <= max_python:
-                findings.append({"path": label, "line": node.lineno, "kind": "removed",
-                                 "detail": f"{top} was removed in {removed[0]}.{removed[1]}"})
+            for top in dict.fromkeys(module.split(".")[0] for module in modules):
+                removed = _REMOVED_IN.get(top)
+                if removed and removed <= max_python:
+                    findings.append({"path": label, "line": node.lineno, "kind": "removed",
+                                     "detail": f"{top} was removed in {removed[0]}.{removed[1]}"})
             for module in modules:
                 added = _ADDED_IN.get(module)
                 if added and added > min_python:
@@ -4543,7 +4520,7 @@ def main(argv=None):
             text = Path(path).read_text(encoding="utf-8")
             try:
                 value = load_toml(text) if kind == "toml" else load_yaml(text, schema="core" if kind == "yaml-core" else "failsafe")
-            except RuntimeError as error:
+            except (RuntimeError, OSError) as error:
                 # Node is required only for this mode. Name the missing piece;
                 # other commands keep their existing type-only stderr.
                 print(error, file=sys.stderr)
