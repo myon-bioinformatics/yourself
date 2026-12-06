@@ -24,7 +24,7 @@ Complementary view of observation, diagnosis, and report output. The panel’s �
 
 The canonical artifact is `yourself.py`: copy it to `vendor/yourself.py` without pip or supporting modules. Like `markdown` and `ascii_artist`, it provides functions, `__all__`, and `__version__`; import is inert. A thin guarded main delegates to existing APIs. The advanced CLI remains in `scripts/yourself_cli.py`.
 
-The standard-library runtime supports Python 3.11+. CI uses Python 3.15 for the full contributor suite. See [Runtime and development Python policy](#runtime-and-development-python-policy).
+The standard-library runtime supports Python 3.12+. CI uses Python 3.15 for the full contributor suite. See [Runtime and development Python policy](#runtime-and-development-python-policy).
 ✅ 3.12 confirmed by SHA comparison / 🧪 built and tested on the newest 3.x / ⭐ recommended: the newest 3.x.
 
 ## Public API
@@ -328,10 +328,9 @@ The policy must be revisited before that support ends; use a current patch relea
 Although `platform.freedesktop_os_release` only needs 3.10, selecting 3.10 would
 not provide an upstream-supported baseline.
 
-`pyproject.toml` declares `requires-python = ">=3.11"` with `dependencies = []`.
-Contributor tooling remains separate: `[tool.uv]` sets
-`environments = ["python_version >= '3.11'"]` and the `dev` dependency group also
-requires Python 3.11+. No contributor package becomes a runtime dependency.
+`pyproject.toml` declares `requires-python = ">=3.12"` with `dependencies = []`.
+Contributor tooling stays in the `dev` dependency group under the same floor.
+No contributor package becomes a runtime dependency.
 This policy change is limited to this repository; it does not update consumers'
 vendored copies or interpreter configuration automatically.
 

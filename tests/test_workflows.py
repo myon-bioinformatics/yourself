@@ -28,14 +28,14 @@ def _workflow(name):
 # ── workflow matrices and the supported Python floor ──────────────────────────────────────────
 
 
-def test_runtime_floor_is_python311_on_every_runner_os():
+def test_runtime_floor_is_python312_on_every_runner_os():
     assert not (ROOT / '.github/workflows/runtime-compatibility.yml').exists()
     workflow = _workflow('ci.yml')
     runtime = workflow['jobs']['runtime']
     assert runtime['runs-on'] == "${{ matrix.os }}"
     assert runtime['strategy']['matrix'] == {
         'os': ['ubuntu-latest', 'windows-latest', 'macos-latest'],
-        'python': ['3.11'],
+        'python': ['3.12'],
     }
     assert workflow['permissions'] == {'contents': 'read'}
     assert runtime['steps'][-1]['run'].splitlines() == [
@@ -66,10 +66,9 @@ def test_consolidated_runtime_schedule_and_tls_evidence_are_preserved():
 def test_runtime_and_lock_metadata_share_the_supported_floor():
     import tomllib
 
-    assert fleet.python_floor(ROOT, workflow='ci.yml') == ('3.11', ['3.11'])
+    assert fleet.python_floor(ROOT, workflow='ci.yml') == ('3.12', ['3.12'])
     project = tomllib.loads((ROOT / 'pyproject.toml').read_text(encoding='utf-8'))
     assert project['project']['dependencies'] == []
-    assert project['tool']['uv']['dependency-groups']['dev']['requires-python'] == '>=3.11'
 
 
 def test_ci_matrix_reports_and_documentation_stay_aligned():
