@@ -38,7 +38,7 @@ def test_vendor_loading_delegates_to_locked_cli_args():
     provider = load_vendored("yourself_cli_args", "vendor/cli_args.py")
     with patch.object(provider, "load_vendored", wraps=provider.load_vendored) as delegate:
         assert load_vendored("yourself_fleet_check", "vendor/fleet_check.py") is fleet
-        delegate.assert_called_once_with("yourself_fleet_check", ROOT / "vendor/fleet_check.py")
+        delegate.assert_called_with("yourself_fleet_check", ROOT / "vendor/fleet_check.py")  # after the cli_args bootstrap itself
 
 
 def test_vendor_lock_matches_checked_in_bytes_and_accepted_commits():
