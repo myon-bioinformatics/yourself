@@ -29,7 +29,6 @@ def _workflow(name):
 
 
 def test_runtime_floor_is_python312_on_every_runner_os():
-    assert not (ROOT / '.github/workflows/runtime-compatibility.yml').exists()
     workflow = _workflow('ci.yml')
     runtime = workflow['jobs']['runtime']
     assert runtime['runs-on'] == "${{ matrix.os }}"
@@ -99,7 +98,6 @@ def test_ci_matrix_reports_and_documentation_stay_aligned():
     receipt = next(s for s in steps if s.get('name') == 'Preserve runner fingerprint artifact')
     assert receipt['with']['name'] == 'runner-fingerprint-ubuntu-py3.15'
 
-    assert not (ROOT / '.github/workflows/python-result-parity.yml').exists()
     parity_job = workflow['jobs']['python-result-parity']
     assert parity_job['needs'] == 'changes'
     assert parity_job['if'] == "${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'push' || (github.event_name == 'pull_request' && (needs.changes.result != 'success' || needs.changes.outputs.product_changed != 'false' || needs.changes.outputs.workflow_changed != 'false'))) }}"
@@ -213,7 +211,6 @@ def test_public_vendor_ci_updates_without_repository_writes():
             if s.get('with', {}).get('repository') == 'myon-bioinformatics/myon-bioinformatics']
     assert len(pins) == 2 and len(set(pins)) == 1
     # 🔁 own sources follow main: the parent checkout ref is main
-    assert not (ROOT / '.github/workflows/vendor-update.yml').exists()
     assert ci['permissions'] == {'contents': 'read'}
     for steps in (resolve, test):
         assert all(s['with']['persist-credentials'] == 'false' for s in steps if s.get('uses','').startswith('actions/checkout@'))

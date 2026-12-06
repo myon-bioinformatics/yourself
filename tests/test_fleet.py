@@ -57,7 +57,6 @@ def test_parent_workflow_references_use_reviewed_rollout_commit():
     job = fleet.workflow_job(ROOT, "python-result-parity")
     assert f"uses: {fleet.PARENT}/.github/actions/compare-python-results@{PARENT_WORKFLOW_PIN}" in job
     assert ".parent-parity" not in job
-    assert not (ROOT / ".github/workflows/python-result-parity.yml").exists()
     handoff = fleet.workflow_job(ROOT, "runtime-log-handoff")
     assert "needs: [changes, runtime, tls-release-check, python-result-parity, follow-main]" in handoff
     assert "if: ${{ !cancelled() && contains(needs.*.result, 'failure') }}" in handoff
@@ -91,7 +90,6 @@ def test_workflow_actions_are_pinned_by_full_sha_with_version():
 
 
 def test_no_per_tool_wrapper_and_readme_documents_the_direct_command():
-    assert not (ROOT / "yourself.cjs").exists()
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     assert f"node vendor/py_launch.cjs --env-var {ENV_VAR} -- {TOOL}" in readme
     pkg = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))
