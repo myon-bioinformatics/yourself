@@ -78,7 +78,7 @@ jobs:
         shell: bash
         run: >-
           python -S .vendor-sync-tools/vendor_stage.py
-          --manifest vendor.lock.json --kind locked --output build/vendor-evidence-candidate
+          --manifest vendor.lock.json --output build/vendor-evidence-candidate
           --runtime-evidence vendor-enrollment.json
       - name: Preserve resolved vendor snapshot
         if: always()
@@ -180,7 +180,7 @@ jobs:
         shell: bash
         run: >-
           python -S .vendor-sync-tools/vendor_stage.py
-          --manifest vendor.lock.json --kind locked --output build/vendor-evidence-test
+          --manifest vendor.lock.json --output build/vendor-evidence-test
           --runtime-evidence vendor-enrollment.json
       - name: Preserve vendor lock used by this run
         if: always()
