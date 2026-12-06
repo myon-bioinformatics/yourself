@@ -333,3 +333,85 @@ def test_skip(): pass''', encoding='utf-8')
             'private_parameter_one', 'private_parameter_two', 'private diagnostic',
             'private_stdout', 'private_stderr', 'private_setup', 'private teardown'))
         assert 'private' not in compact
+
+
+def test_single_git_observation_survives_source_and_private_name_relocation():
+    # Synthetic Git inputs, actual copied CLI source, no host or network probes.
+    source = ROOT / "yourself.py"
+    original = source.read_bytes()
+    script = """
+import contextlib
+import io
+import json
+from pathlib import Path
+import runpy
+import sys
+from types import SimpleNamespace
+
+api = runpy.run_path(sys.argv[1], run_name=Path(sys.argv[1]).stem)
+main = api["main"]
+scope = main.__globals__
+scope.update(collect=lambda **kwargs: {},
+             workspace_facts=lambda path: {"errors": []},
+             platform=SimpleNamespace(system=lambda: "synthetic"),
+             session_facts=lambda: None, resource_facts=lambda: None,
+             version_pins=lambda path: {}, python_packages=lambda: {})
+observations = []
+for version, status in (("2.37.1", "measured"), ("2.38.0", "measured"),
+                        (None, "not_found"), (None, "timeout")):
+    calls = []
+    runtime_calls = []
+    row = {"name": "git", "version": version, "status": status,
+           "available": status != "not_found"}
+    def inventory(names=None, **kwargs):
+        calls.append([names, kwargs["versions"]])
+        return [row]
+    def runtime(*, versions):
+        runtime_calls.append(versions)
+        assert not versions
+        return {"git": None}
+    scope.update(command_inventory=inventory, runtime_facts=runtime)
+    stream = io.StringIO()
+    with contextlib.redirect_stdout(stream):
+        code = main(["--directory", ".", "--no-network", "--no-probes",
+                     "--versions", "--format", "json"])
+    report = json.loads(stream.getvalue())
+    assert report["commands"] == [row]
+    assert Path(report["cwd"]) == Path.cwd()
+    observations.append({"git": report["runtimes"]["git"], "code": code,
+                         "inventory_calls": calls, "runtime_calls": runtime_calls})
+print(json.dumps(observations, sort_keys=True))
+"""
+    observations = []
+
+    def observe(workspace, placements):
+        cwd = workspace / "isolated-cwd"
+        cwd.mkdir()
+        env = {name: os.environ[name] for name in ("SYSTEMROOT", "WINDIR")
+               if name in os.environ}
+        env.update({name: str(cwd) for name in ("TMP", "TEMP", "TMPDIR")})
+        result = _cli_args.run_command_bytes(
+            _cli_args.Command((sys.executable, "-I", "-S", "-B", "-c", script,
+                               str(placements["yourself.py"]))),
+            cwd=cwd, env=env, timeout=20, max_output_bytes=16384)
+        assert result.stderr == b""
+        observations.append(json.loads(result.stdout))
+        return result.stdout
+
+    report = xprobe.relocation_probe(
+        ROOT, {"yourself.py": "moved/renamed_observer.py"}, observe=observe,
+        python_renames={"yourself.py": {"_git_runtime_fact": "_git_runtime_fact_probe"}})
+    assert report["status"] == "pass" and report["candidate_attempted"], report
+    assert report["mutation_plan"]["relative_paths_changed"] == 1
+    assert report["mutation_plan"]["contents_changed"] == 1
+    assert len(observations) == 2 and observations[0] == observations[1]
+    expected = [
+        {"git": {"version": version, "status": status,
+                 "merge_tree_write_tree": capability}, "code": code,
+         "inventory_calls": [[None, True]], "runtime_calls": [False]}
+        for version, status, capability, code in (
+            ("2.37.1", "measured", False, 0), ("2.38.0", "measured", True, 0),
+            (None, "not_found", None, 0), (None, "timeout", None, 2))
+    ]
+    assert observations[0] == expected
+    assert source.read_bytes() == original
