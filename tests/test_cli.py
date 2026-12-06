@@ -70,6 +70,33 @@ def test_partial(monkeypatch, capsys, status, fake_python_packages):
     assert yourself.main(["--versions"]) == 2
 
 
+@pytest.mark.parametrize("version,status,expected", [
+    ("2.37.1", "measured", False), ("2.38.0", "measured", True),
+    (None, "not_found", None), (None, "timeout", None),
+])
+def test_full_cli_projects_git_from_one_version_observation(
+        monkeypatch, tmp_path, capsys, fake_python_packages, version, status, expected):
+    calls = []
+
+    def inventory(names=None, **kwargs):
+        calls.append((names, kwargs["versions"]))
+        assert names is None
+        return [{"name": "git", "version": version, "available": status != "not_found",
+                 "status": status}]
+
+    monkeypatch.setattr(yourself, "command_inventory", inventory)
+    monkeypatch.setattr(yourself, "session_facts", lambda: None)
+    monkeypatch.setattr(yourself, "resource_facts", lambda: None)
+    monkeypatch.setattr(yourself, "version_pins", lambda *a: {})
+    code = yourself.main(["--directory", str(tmp_path), "--no-network", "--no-probes",
+                          "--versions", "--format", "json"])
+    report = json.loads(capsys.readouterr().out)
+    assert calls == [(None, True)]
+    assert report["runtimes"]["git"] == {
+        "version": version, "status": status, "merge_tree_write_tree": expected}
+    assert code == (2 if status == "timeout" else 0)
+
+
 def test_workspace_error(monkeypatch, capsys, fake_python_packages):
     monkeypatch.setattr(yourself, "diagnose", lambda **kwargs: {
         **yourself.collect(), "workspace": {"errors": ["permission"]}, "commands": [],
