@@ -1696,7 +1696,7 @@ def main(argv=None):
             facts["hosts"] = hosts_facts()
         if not args.no_probes:
             facts["probes"] = probe_all()
-        facts["runtimes"] = runtime_facts()
+        facts["runtimes"] = runtime_facts(versions=False)
         if args.versions:
             git = next(row for row in facts["commands"] if row["name"] == "git")
             facts["runtimes"]["git"] = _git_runtime_fact(git)
