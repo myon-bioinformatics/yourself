@@ -1418,11 +1418,16 @@ def runtime_facts(*, environ=None, versions=False, timeout=2):
     facts["path_pythons"] = ["3.%d" % minor for minor in range(8, 16)
                              if shutil.which("python3.%d" % minor, **lookup)]
     if versions:
-        row = command_inventory(["git"], versions=True, timeout=timeout, environ=explicit_environ)[0]
-        parts = tuple(int(x) for x in (row["version"] or "0").split(".")[:2])
-        facts["git"] = {"version": row["version"], "status": row["status"],
-                        "merge_tree_write_tree": parts >= (2, 38) if row["version"] else None}
+        facts["git"] = _git_runtime_fact(command_inventory(
+            ["git"], versions=True, timeout=timeout, environ=explicit_environ)[0])
     return facts
+
+
+def _git_runtime_fact(row):
+    """Project the exact version observation; do not run another command."""
+    parts = tuple(int(x) for x in (row["version"] or "0").split(".")[:2])
+    return {"version": row["version"], "status": row["status"],
+            "merge_tree_write_tree": parts >= (2, 38) if row["version"] else None}
 
 
 def python_packages(*, distributions=None):
@@ -1691,7 +1696,10 @@ def main(argv=None):
             facts["hosts"] = hosts_facts()
         if not args.no_probes:
             facts["probes"] = probe_all()
-        facts["runtimes"] = runtime_facts(versions=args.versions)
+        facts["runtimes"] = runtime_facts(versions=False)
+        if args.versions:
+            git = next(row for row in facts["commands"] if row["name"] == "git")
+            facts["runtimes"]["git"] = _git_runtime_fact(git)
         facts["pins"] = version_pins(args.directory)
         facts["python_packages"] = python_packages()
     render = {"json": to_json, "markdown": to_markdown, "text": to_text}[args.format]
