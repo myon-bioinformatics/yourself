@@ -786,6 +786,36 @@ def test_mutation_script_zero_survivors(record_testsuite_property):
     record_testsuite_property("runner_fingerprint_mutations", proc.stdout)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "survivors: 0" in proc.stdout
+    assert "incomplete: 0" in proc.stdout
+
+
+@pytest.mark.parametrize("node,expected", [
+    ("test_ok", "SURVIVE"), ("test_bad", "KILL"), ("test_setup", "ERROR"),
+    ("test_skip", "ERROR"), ("test_missing", "ERROR"),
+])
+def test_mutation_receipt_distinguishes_call_failure_from_incomplete(tmp_path, node, expected):
+    from scripts import runner_fingerprint_mutations as mutations
+
+    source = tmp_path / "test_native.py"
+    source.write_text(
+        "import pytest\n"
+        "def test_ok(): pass\n"
+        "def test_bad(): assert False\n"
+        "@pytest.fixture\n"
+        "def broken(): raise RuntimeError('setup')\n"
+        "def test_setup(broken): pass\n"
+        "def test_skip(): pytest.skip('unobserved')\n", encoding="utf-8")
+    receipt = tmp_path / "native.jsonl"
+    cli = load_vendored("yourself_cli_args", "vendor/cli_args.py")
+    validate = load_vendored("yourself_xprobe", "vendor/xprobe.py").pytest_receipt
+    proc = cli.run_command(cli.pytest_command(
+        [str(source) + "::" + node], quiet=True,
+        extra=["-p", "vendor.xprobe_pytest", "--xprobe-jsonl=" + str(receipt)]),
+        cwd=ROOT, timeout=20)
+    assert mutations._receipt_status(proc.returncode, receipt, 1, validate) == expected
+    assert mutations._receipt_status(1, tmp_path / "missing.jsonl", 1, validate) == "ERROR"
+    assert mutations._receipt_status(2, receipt, 1, validate) == "ERROR"
+
 
 def test_dmi_identifiers_never_exposed(tmp_path):
     dmi = tmp_path / "class/dmi/id"

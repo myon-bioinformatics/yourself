@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
 """Mutation checks for runner fingerprint helpers; expects zero survivors."""
-import subprocess, sys, tempfile
+import sys, tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "yourself.py"
 TESTS = ROOT / "tests" / "test_runner_fingerprint.py"
+
+if __name__ == "__main__" and not __package__:
+    sys.path.insert(0, str(ROOT))
+from scripts.yourself_support import load_vendored
 
 # Each mutation is (name, old, new, pytest node ids that must fail if mutation survives)
 MUTATIONS = [
@@ -31,7 +35,8 @@ MUTATIONS = [
      'print(type(error).__name__, file=sys.stderr)\n                    return 2',
      ["test_github_summary_write_failure_soft"]),
     ("dpkg_list_fail_hard",
-     '"list_path": _soft_err(type(error).__name__)',
+     'return {"ok": True, "value": {"count": len(lines), "sha256": digest,\n'
+     '                                          "list_path": _soft_err(type(error).__name__)}}',
      'raise OSError("mutated")',
      ["test_dpkg_list_write_error"]),
     ("waagent_azure_guess",
@@ -150,7 +155,28 @@ MUTATIONS = [
 ]
 
 
-def _run_tests(mutated_path, nodeids):
+def _receipt_status(exit_code, receipt_path, expected_calls, validate):
+    """A mutant is killed only by a completed test call failure."""
+    if exit_code not in (0, 1) or expected_calls < 1:
+        return "ERROR"
+    try:
+        receipt = validate(receipt_path.read_text(encoding="utf-8"),
+                           expected_context={"repository": None, "commit_sha": None})
+    except (OSError, ValueError):
+        return "ERROR"
+    phases = receipt["phase_counts"]
+    calls = phases.get("call", {})
+    if (receipt["exitstatus"] != exit_code or set(phases) != {"setup", "call", "teardown"}
+            or phases["setup"] != {"passed": expected_calls}
+            or phases["teardown"] != {"passed": expected_calls}
+            or set(calls) - {"passed", "failed"} or sum(calls.values()) != expected_calls):
+        return "ERROR"
+    if exit_code == 0 and calls == {"passed": expected_calls}:
+        return "SURVIVE"
+    return "KILL" if exit_code == 1 and calls.get("failed", 0) else "ERROR"
+
+
+def _run_tests(mutated_path, nodeids, receipt_path, cli_args, validate):
     nodes = ["%s::%s" % (TESTS, node) for node in nodeids]
     code = (
         "import importlib.util\n"
@@ -160,39 +186,49 @@ def _run_tests(mutated_path, nodeids):
         "sys.modules['yourself'] = mod\n"
         "spec.loader.exec_module(mod)\n"
         "import pytest\n"
-        "raise SystemExit(pytest.main(['-q'] + %r))\n"
-    ) % (str(mutated_path), nodes)
-    return subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True)
+        "raise SystemExit(pytest.main(%r))\n"
+    ) % (str(mutated_path), ["-q", "-p", "vendor.xprobe_pytest",
+                             "--xprobe-jsonl=" + str(receipt_path), *nodes])
+    try:
+        proc = cli_args.run_command(cli_args.Command((sys.executable, "-c", code)), cwd=ROOT, timeout=30)
+    except OSError:
+        return "ERROR", "launch failed"
+    if proc.timed_out or proc.output_limited:
+        return "ERROR", "incomplete execution"
+    return _receipt_status(proc.returncode, receipt_path, len(nodes), validate), proc.returncode
 
 
 def main():
+    cli_args = load_vendored("yourself_cli_args", "vendor/cli_args.py")
+    validate = load_vendored("yourself_xprobe", "vendor/xprobe.py").pytest_receipt
     original = SOURCE.read_text(encoding="utf-8")
+    selected = sorted({node for _, _, _, nodes in MUTATIONS for node in nodes})
+    if not selected:
+        print("baseline: no selected tests")
+        return 1
+    with tempfile.TemporaryDirectory() as tmp:
+        baseline, code = _run_tests(SOURCE, selected, Path(tmp) / "baseline.jsonl", cli_args, validate)
+    if baseline != "SURVIVE":
+        print("baseline: incomplete or failed (%s, %s)" % (baseline, code))
+        return 1
     rows = []
-    survivors = []
     for name, old, new, nodeids in MUTATIONS:
         if old not in original:
-            rows.append((name, "SKIP", "pattern missing"))
-            survivors.append(name)
+            rows.append((name, "ERROR", "pattern missing"))
             continue
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp) / "yourself.py"
             target.write_text(original.replace(old, new, 1), encoding="utf-8")
-            proc = _run_tests(target, nodeids)
-        status = "KILL" if proc.returncode != 0 else "SURVIVE"
-        rows.append((name, status, proc.returncode))
-        if status == "SURVIVE":
-            survivors.append(name)
+            status, code = _run_tests(target, nodeids, Path(tmp) / "receipt.jsonl", cli_args, validate)
+        rows.append((name, status, code))
     print("| mutation | result | exit |")
     print("| --- | --- | --- |")
     for name, status, code in rows:
         print("| %s | %s | %s |" % (name, status, code))
     print("")
-    print("survivors: %d" % len(survivors))
-    if survivors:
-        for name in survivors:
-            print("  -", name)
-        return 1
-    return 0
+    print("survivors: %d" % sum(status == "SURVIVE" for _, status, _ in rows))
+    print("incomplete: %d" % sum(status == "ERROR" for _, status, _ in rows))
+    return int(any(status != "KILL" for _, status, _ in rows))
 
 
 if __name__ == "__main__":
