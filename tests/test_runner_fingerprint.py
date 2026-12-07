@@ -780,9 +780,10 @@ def test_summary_omits_dpkg_when_not_ok_without_reason():
     assert "dpkg_packages" not in yourself.runner_fingerprint_summary(fp)
 
 
-def test_mutation_script_zero_survivors():
+def test_mutation_script_zero_survivors(record_testsuite_property):
     proc = run_cli(ROOT / "scripts" / "runner_fingerprint_mutations.py",
                    cwd=ROOT, timeout=120)
+    record_testsuite_property("runner_fingerprint_mutations", proc.stdout)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "survivors: 0" in proc.stdout
 

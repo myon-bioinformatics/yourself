@@ -140,9 +140,6 @@ jobs:
         run: python -m py_compile yourself.py scripts/yourself_cli.py scripts/ci_checks.py vendor/xprobe_pytest.py
       - name: Verify standalone runtime
         run: python -S yourself.py --directory no-such-dir --minimal --no-network --no-probes --format json
-      - name: Runner fingerprint mutation check
-        if: matrix.os == 'ubuntu-latest'
-        run: python scripts/runner_fingerprint_mutations.py
       - name: Runner environment fingerprint (real runner)
         if: matrix.os == 'ubuntu-latest'
         run: python scripts/ci_checks.py runner-fingerprint --out reports/runner-fingerprint.json
