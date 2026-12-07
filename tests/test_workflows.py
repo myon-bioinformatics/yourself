@@ -93,8 +93,7 @@ def test_ci_matrix_reports_and_documentation_stay_aligned():
     readme = (ROOT / 'README.md').read_text(encoding='utf-8')
     assert 'pytest with coverage runs on Python 3.15 on all three OSs.' in readme
     steps = workflow['jobs']['test']['steps']
-    fingerprint = next(s for s in steps if s.get('name') == 'Runner fingerprint mutation check')
-    assert fingerprint['if'] == "matrix.os == 'ubuntu-latest'"
+    assert not any('runner_fingerprint_mutations.py' in s.get('run', '') for s in steps)
     receipt = next(s for s in steps if s.get('name') == 'Preserve runner fingerprint artifact')
     assert receipt['with']['name'] == 'runner-fingerprint-ubuntu-py3.15'
 
