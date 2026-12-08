@@ -996,8 +996,8 @@ def _normalized_line(line, steps):
             i = f['end']
             continue
         j = i + 1
-        if 'nfkc' in steps:
-            # Keep combining marks (including half-width voiced marks) with their base.
+        if 'nfkc' in steps and line[i] not in '\r\n\v\f\x1c\x1d\x1e\x85\u2028\u2029':
+            # Keep combining marks with their base, never with a preceding line separator.
             while j < n and j not in removed and _combining(line[j]):
                 j += 1
         cluster = line[i:j]
@@ -1020,7 +1020,7 @@ def normalize_text(text, normalize=NORMALIZE_STEPS):
     return '\n'.join(_normalized_line(line, steps)[0] for line in text.split('\n'))
 
 
-def _pattern(pattern, regex, ignore_case, preset=None, steps=()):
+def _pattern(pattern, regex, ignore_case, preset=None, steps=(), *, multiline=False):
     if preset is not None:
         if pattern is not None:
             raise ValueError("give a pattern or a preset, not both")
@@ -1030,35 +1030,45 @@ def _pattern(pattern, regex, ignore_case, preset=None, steps=()):
     if not isinstance(pattern, str) or not pattern:
         raise ValueError("pattern must be a non-empty string")
     if steps and not regex:
-        pattern = normalize_text(pattern, [s for s in steps if s != 'ansi'])
+        pattern_steps = [s for s in steps if s != 'ansi']
+        pattern = (_normalized_line(pattern, pattern_steps)[0] if multiline
+                   else normalize_text(pattern, pattern_steps))
         if not pattern:
             raise ValueError("pattern is empty after normalization")
     return re.compile(pattern if regex else re.escape(pattern),
                       re.IGNORECASE if ignore_case else 0)
 
 
-def _matches(text, compiled, steps=()):
-    for number, line in enumerate(text.splitlines(), 1):
-        if not steps:
-            for match in compiled.finditer(line):
-                yield {"line": number, "column": match.start() + 1,
-                       "end_column": match.end() + 1,
-                       "match": match.group(), "text": line}
-            continue
-        view, spans = _normalized_line(line, steps)
+def _matches(text, compiled, steps=(), *, multiline=False):
+    if multiline:
+        from bisect import bisect_right
+        # The same line boundaries as str.splitlines(); CRLF is one boundary.
+        starts = [0, *(match.end() for match in re.finditer(r'\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]', text))]
+    for number, line in enumerate([text] if multiline else text.splitlines(), 1):
+        view, spans = _normalized_line(line, steps) if steps else (line, None)
         for match in compiled.finditer(view):
             start, end = match.span()
-            if end > start:
+            if spans is None:
+                left, right = start, end
+            elif end > start:
                 left, right = spans[start][0], spans[end - 1][1]
             else:
                 left = right = spans[start][0] if start < len(spans) else len(line)
-            yield {"line": number, "column": left + 1, "end_column": right + 1,
-                   "match": line[left:right], "normalized": match.group(), "text": line}
+            row = {"line": number, "column": left + 1, "end_column": right + 1,
+                   "match": line[left:right]}
+            if steps:
+                row["normalized"] = match.group()
+            row["text"] = line
+            if multiline:
+                first, last = bisect_right(starts, left), bisect_right(starts, right)
+                row.update(line=first, column=left - starts[first - 1] + 1,
+                           end_line=last, end_column=right - starts[last - 1] + 1)
+            yield row
 
 
 def search_text(text, pattern=None, *, regex=False, ignore_case=False,
-                max_matches=1000, normalize=(), preset=None):
-    """Return non-overlapping, line-local matches with 1-based coordinates.
+                max_matches=1000, normalize=(), preset=None, multiline=False):
+    """Return non-overlapping matches with 1-based coordinates (line-local by default).
 
     end_column is exclusive. Literal search is the default. Empty patterns
     are rejected; regex syntax errors propagate as re.error. preset names a
@@ -1066,14 +1076,24 @@ def search_text(text, pattern=None, *, regex=False, ignore_case=False,
     (ansi, nfkc, casefold, spaces, vs16, mojibake) search a normalized view of each line
     but report original coordinates and text; "normalized" holds the matched
     view. Literal patterns get the same steps; regexes are written for the view.
+
+    multiline=True searches the whole string, including line separators. Each
+    result then also has end_line, and text is the complete input. Coordinates
+    refer to the original text; CRLF is one boundary, as in str.splitlines().
+    The end position is exclusive, including zero-width matches and the position
+    after a trailing newline. Normalization applies to the whole string in this
+    mode, so spaces can remove newlines. Regex flags are unchanged: use inline
+    (?m) / (?s) when line anchors / a dot matching newlines are wanted.
     """
     if not isinstance(text, str):
         raise TypeError("text must be a string")
+    if type(multiline) is not bool:
+        raise TypeError("multiline must be a bool")
     _limit(max_matches, "max_matches")
     steps = _steps(normalize)
-    compiled = _pattern(pattern, regex, ignore_case, preset, steps)
+    compiled = _pattern(pattern, regex, ignore_case, preset, steps, multiline=multiline)
     result = []
-    for match in _matches(text, compiled, steps):
+    for match in _matches(text, compiled, steps, multiline=multiline):
         result.append(match)
         if len(result) == max_matches:
             break
@@ -2508,11 +2528,6 @@ _BAD_CASES = (
     ('data_comma', 'url', 'data:,text', 'An empty media type is valid data-URL syntax.'),
     ('escaped_sql_name', 'sql', '"a""b"', 'Quoted identifiers may contain escaped delimiters.'),
     ('null_not_measured', 'json', None, 'Null means not measured; do not conflate with empty or zero.'),
-)
-
-# Keep the original ordered sampling population stable as the corpus grows.
-_LEGACY_BAD_CASES = _BAD_CASES
-_BAD_CASES += (
     ('punycode_homograph', 'url', 'http://xn--pypal-4ve.com', 'Punycode IDN label decodes to mixed-script homoglyph \'pаypal\'.'),
     ('unicode_homograph_url', 'url', 'https://pаypal.com/login', 'Cyrillic \'а\' (U+0430) spoofing Latin \'a\' in URL domain label.'),
     ('whole_script_homograph_url', 'url', 'http://xn--80ak6aa92e.com', 'Punycode label decodes to Cyrillic label spoofing Latin \'apple\' under \'.com\' TLD.'),
@@ -2540,8 +2555,7 @@ def generate_cases(*, seed=0, count=20, category=None):
         raise ValueError('seed must be an integer')
     if isinstance(count, bool) or not isinstance(count, int) or not 0 <= count <= 10000:
         raise ValueError('count must be an integer between 0 and 10000')
-    legacy_ids = {row[0] for row in _LEGACY_BAD_CASES}
-    pool = [case for case in known_bad_cases(category) if case["id"] in legacy_ids]
+    pool = known_bad_cases(category)
     rng = random.Random(seed)
     result = []
     for index in range(count):
