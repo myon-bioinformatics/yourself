@@ -238,7 +238,7 @@ uv run pytest --cov=yourself --cov-branch --cov-report=term-missing --cov-fail-u
 | `tests/test_workflows.py` | CI workflows, vendor lock and native pytest evidence |
 | `tests/test_fleet.py` | shared fleet contracts through `vendor/fleet_check.py` |
 
-Tests cover host opt-in, no content reads, shallow counts/sorted sample bounds, symlinks, entry/root errors, Unicode/control-safe reports, JSON round-trip, CLI execution from another directory and independent vendoring. CI runs the `python -S` runtime suite on Python 3.11 on Linux, macOS and Windows, and pytest with coverage runs on Python 3.15 on all three OSs.
+Tests cover host opt-in, no content reads, shallow counts/sorted sample bounds, symlinks, entry/root errors, Unicode/control-safe reports, JSON round-trip, CLI execution from another directory and independent vendoring. CI runs the `python -S` runtime suite on Python 3.12 on Linux, macOS and Windows, and pytest with coverage runs on Python 3.15 on all three OSs.
 
 ## Compact environment diagnosis (0.2)
 
@@ -319,14 +319,8 @@ Exit 2 marks invalid/partial observations; output goes to stdout only.
 ## Runtime and development Python policy
 
 The standard-library runtime (`yourself.py`, vendored copies) supports Python
-**3.11+**. This is the supported/tested floor, not merely the oldest interpreter
-that can execute a subset of the module. As of 2026-10-31, Python
-[3.9 reached end of life on 2025-10-31](https://peps.python.org/pep-0596/#39-lifespan)
-and [3.10 on 2026-10-01](https://peps.python.org/pep-0619/#310-lifespan).
-[3.11 receives upstream security fixes until October 2027](https://devguide.python.org/versions/).
-The policy must be revisited before that support ends; use a current patch release.
-Although `platform.freedesktop_os_release` only needs 3.10, selecting 3.10 would
-not provide an upstream-supported baseline.
+**3.12+**. This is the supported/tested floor, not merely the oldest interpreter
+that can execute a subset of the module; use a current patch release.
 
 `pyproject.toml` declares `requires-python = ">=3.12"` with `dependencies = []`.
 Contributor tooling stays in the `dev` dependency group under the same floor.
@@ -341,15 +335,15 @@ The regression rejects tool execution and real file reads. The main `CI` workflo
 `uv sync` and full pytest on 3.15 with the branch coverage gate.
 
 The Linux `python-result-parity` workflow runs one deterministic fixture on
-Python 3.15 and compares its output SHA-256 with Python 3.11 through 3.14.
+Python 3.15 and compares its output SHA-256 with Python 3.12.
 The fixture covers proxy matching and Unicode JSON and Markdown reports.
 On pull requests the comparison runs when its source, fixture, or workflow
 changes, or when the diff is unavailable.
 
 ```sh
 # Stdlib runtime floor (matches CI runtime-compatibility lane)
-uv python install 3.11
-uv run --python 3.11 --no-sync python -S -m unittest discover -s tests -p test_core.py -v
+uv python install 3.12
+uv run --python 3.12 --no-sync python -S -m unittest discover -s tests -p test_core.py -v
 
 # Locked contributor tests (Python 3.15)
 uv sync --locked --python 3.15
