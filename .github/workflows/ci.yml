@@ -68,16 +68,16 @@ jobs:
           path: .vendor-sync-tools
           persist-credentials: false
       - name: Verify checked-in vendor copies
-        run: python -S .vendor-sync-tools/vendor_sync.py check --manifest vendor.lock.json
+        run: python -S .vendor-sync-tools/tools/vendor_sync.py check --manifest vendor.lock.json
       - name: Exercise canonical GHI enrollment
         run: python -S scripts/ci_checks.py enroll-ghi
       - name: Recreate locked vendor files from GitHub
-        run: python -S .vendor-sync-tools/vendor_sync.py recreate --manifest vendor.lock.json
+        run: python -S .vendor-sync-tools/tools/vendor_sync.py recreate --manifest vendor.lock.json
       - name: Stage canonical vendor evidence
         if: always()
         shell: bash
         run: >-
-          python -S .vendor-sync-tools/vendor_stage.py
+          python -S .vendor-sync-tools/tools/vendor_stage.py
           --manifest vendor.lock.json --output build/vendor-evidence-candidate
           --runtime-evidence vendor-enrollment.json
       - name: Preserve resolved vendor snapshot
@@ -133,7 +133,7 @@ jobs:
           name: vendor-snapshot
           path: .
       - name: Verify resolved vendor snapshot
-        run: python -S .vendor-sync-tools/vendor_sync.py check --manifest vendor.lock.json
+        run: python -S .vendor-sync-tools/tools/vendor_sync.py check --manifest vendor.lock.json
       - name: Verify enrolled GHI is stdlib-loadable
         run: python -S vendor/gh_identity.py capabilities
       - name: Compile artifact and CLI
@@ -176,7 +176,7 @@ jobs:
         if: always()
         shell: bash
         run: >-
-          python -S .vendor-sync-tools/vendor_stage.py
+          python -S .vendor-sync-tools/tools/vendor_stage.py
           --manifest vendor.lock.json --output build/vendor-evidence-test
           --runtime-evidence vendor-enrollment.json
       - name: Preserve vendor lock used by this run

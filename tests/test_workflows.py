@@ -133,8 +133,8 @@ def test_failed_vendor_operation_does_not_execute_check(tmp_path):
     ci = _workflow('ci.yml')
     step = next(s for s in ci['jobs']['resolve-vendor']['steps'] if s.get('name') == step_name)
     assert step['run'].strip() == 'python -S scripts/ci_checks.py enroll-ghi'
-    tool = tmp_path / '.vendor-sync-tools/vendor_sync.py'
-    tool.parent.mkdir()
+    tool = tmp_path / '.vendor-sync-tools/tools/vendor_sync.py'
+    tool.parent.mkdir(parents=True)
     tool.write_text('import pathlib, sys\n'
                     f'if sys.argv[1] == {mode!r}: sys.exit(2)\n'
                     'pathlib.Path("check-ran").touch()\n', encoding='utf-8')
@@ -149,7 +149,7 @@ def test_failed_vendor_operation_does_not_execute_check(tmp_path):
 
 # ── canonical vendor evidence staging against real locked bytes ───────────────────────────────
 
-@pytest.mark.skipif(not (ROOT / '.vendor-sync-tools/vendor_stage.py').is_file(),
+@pytest.mark.skipif(not (ROOT / '.vendor-sync-tools/tools/vendor_stage.py').is_file(),
                     reason='requires the workflow full-SHA parent checkout')
 def test_vendor_staging_workflow_payload_and_fail_closed():
     assert len(fleet.vendor_staging(ROOT)) == 2
@@ -190,7 +190,7 @@ def test_public_vendor_ci_updates_without_repository_writes():
     assert baseline < enroll < materialize
     assert 'if' not in resolve[enroll]
     assert resolve[enroll]['run'].strip() == 'python -S scripts/ci_checks.py enroll-ghi'
-    assert resolve[materialize]['run'] == 'python -S .vendor-sync-tools/vendor_sync.py recreate --manifest vendor.lock.json'
+    assert resolve[materialize]['run'] == 'python -S .vendor-sync-tools/tools/vendor_sync.py recreate --manifest vendor.lock.json'
     assert not any('vendor_sync.py materialize' in s.get('run', '') for s in resolve)
     download = next(i for i,s in enumerate(test) if s.get('uses', '').startswith('actions/download-artifact@'))
     verify = next(i for i,s in enumerate(test) if s.get('name') == 'Verify resolved vendor snapshot')

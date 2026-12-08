@@ -57,10 +57,10 @@ An agent can use the same canonical CLI after adding complete lock entries:
 set -euo pipefail
 git clone https://github.com/myon-bioinformatics/myon-bioinformatics.git .vendor-sync-tools
 git -C .vendor-sync-tools checkout --detach a449d116ce24b321e23ed0f27a36e032278c6d1d
-python -S .vendor-sync-tools/vendor_sync.py enroll --manifest vendor.lock.json | tee vendor-enrollment.json
-python -S .vendor-sync-tools/vendor_sync.py check --manifest vendor.lock.json
+python -S .vendor-sync-tools/tools/vendor_sync.py enroll --manifest vendor.lock.json | tee vendor-enrollment.json
+python -S .vendor-sync-tools/tools/vendor_sync.py check --manifest vendor.lock.json
 # Verify and recreate a valid locked checkout:
-python -S .vendor-sync-tools/vendor_sync.py recreate --manifest vendor.lock.json
+python -S .vendor-sync-tools/tools/vendor_sync.py recreate --manifest vendor.lock.json
 uv run pytest
 ```
 

@@ -30,7 +30,7 @@ def _cmd_enroll_ghi(args: argparse.Namespace) -> int:
             target.unlink()
 
     enroll_cmd = cli_args.Command([
-        sys.executable, "-S", ".vendor-sync-tools/vendor_sync.py",
+        sys.executable, "-S", ".vendor-sync-tools/tools/vendor_sync.py",
         "enroll", "--manifest", "vendor.lock.json",
     ])
     enroll_result = cli_args.run_command(enroll_cmd, cwd=workdir, capture=True)
@@ -46,7 +46,7 @@ def _cmd_enroll_ghi(args: argparse.Namespace) -> int:
     json.loads(enrollment_path.read_text(encoding="utf-8"))
 
     check_cmd = cli_args.Command([
-        sys.executable, "-S", ".vendor-sync-tools/vendor_sync.py",
+        sys.executable, "-S", ".vendor-sync-tools/tools/vendor_sync.py",
         "check", "--manifest", "vendor.lock.json",
     ])
     check_result = cli_args.run_command(check_cmd, cwd=workdir, capture=False)
