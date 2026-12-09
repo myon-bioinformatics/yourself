@@ -9,6 +9,7 @@ from pathlib import Path
 
 __version__ = "0.4.0"
 __all__ = ["search_text", "search_files", "boundary_cases", "run_cases", "timed_call", "resource_probe",
+           "planned_order", "measure_sample",
            "inspect_text", "inspect_environment", "scan_config",
            "known_bad_cases", "generate_cases", "corpus_to_json",
            "corpus_from_json", "merge_cases", "cases_from_junit", "main",
@@ -338,7 +339,8 @@ def relocation_probe(root, files, *, observe, max_bytes=32 * 1024 * 1024,
     no other consumer depends on the removed code. Do not combine deletion
     with relocation or renaming; run separate trials to isolate causes.
     The mutation plan counts actual relative-path, byte and deletion changes
-    in the prepared snapshot. A root-only relocation is not evidence of a
+    in the prepared snapshot. Both placements and receipt metadata are fixed
+    before the baseline observer runs. A root-only relocation is not evidence of a
     relative-path or name change. candidate_attempted distinguishes a plan
     from an attempted candidate observation after a successful baseline.
     This is not a sandbox. Only trusted source trees/callables are supported.
@@ -480,10 +482,10 @@ def relocation_probe(root, files, *, observe, max_bytes=32 * 1024 * 1024,
         "contents_changed": sum(mutated[name][0] != snapshots[name][0] for name in mutated),
         "files_removed": len(deleted),
     }
-    baseline, error = run({name: name for name in files}, "xprobe-baseline-", snapshots)
+    candidate_layout = {name: target for name, target in files.items() if name in mutated}
     result = {"schema": "xprobe-relocation/1", "status": "baseline_failed",
-              "files": len(files), "baseline_sha256": baseline,
-              "relocated_sha256": None, "error_type": error,
+              "files": len(files), "baseline_sha256": None,
+              "relocated_sha256": None, "error_type": None,
               "mutation_plan": mutation_plan, "candidate_attempted": False}
     if deletion:
         result["schema"] = "xprobe-deletion/1"
@@ -496,9 +498,11 @@ def relocation_probe(root, files, *, observe, max_bytes=32 * 1024 * 1024,
         result["rename_rules"] = sum(len(names) for names in python_renames.values())
     if python_rename_scopes is not None:
         result["rename_scopes"] = dict(sorted(python_rename_scopes.items()))
+    # Do not reread caller-owned mutable configuration after observing either layout.
+    baseline, error = run({name: name for name in files}, "xprobe-baseline-", snapshots)
+    result.update(baseline_sha256=baseline, error_type=error)
     if error is not None:
         return result
-    candidate_layout = {name: target for name, target in files.items() if name in mutated}
     result["candidate_attempted"] = True
     candidate, error = run(candidate_layout, "xprobe-deleted-" if deletion
                            else "xprobe-relocated 日本語 ", mutated)
@@ -1799,6 +1803,52 @@ def timed_call(call):
     if tracemalloc.is_tracing():
         raise RuntimeError("workload started tracemalloc during timing")
     return result, elapsed
+
+
+
+def _benchmark_methods(methods):
+    if (not isinstance(methods, (list, tuple)) or not methods
+            or any(type(name) is not str or not name.strip() for name in methods)
+            or len(set(methods)) != len(methods)):
+        raise ValueError("methods must be a nonempty sequence of distinct nonblank names")
+    return tuple(methods)
+
+
+def planned_order(methods, turn):
+    """Cycle permutations in declaration order without materializing them."""
+    from math import factorial
+
+    pool = list(_benchmark_methods(methods))
+    if type(turn) is not int or turn < 0:
+        raise ValueError("turn must be a nonnegative integer")
+    block = factorial(len(pool))
+    index = turn % block
+    order = []
+    while pool:
+        block //= len(pool)
+        position, index = divmod(index, block)
+        order.append(pool.pop(position))
+    return tuple(order)
+
+
+def measure_sample(sample_id, order, calls):
+    """Measure each declared callable once, retaining raw order and durations.
+
+    Inputs, isolation, semantic comparison and paired statistics belong to the
+    caller. Errors propagate; no retries, hidden warm-up or imputed timings.
+    """
+    from collections.abc import Mapping
+
+    if type(sample_id) is not str or not sample_id.strip():
+        raise ValueError("sample ID must be nonblank text")
+    order = _benchmark_methods(order)
+    if (not isinstance(calls, Mapping) or set(order) != set(calls)
+            or any(not callable(calls[name]) for name in order)):
+        raise ValueError("order must contain each declared callable exactly once")
+    results, durations = {}, {}
+    for method in order:
+        results[method], durations[method] = timed_call(calls[method])
+    return {"id": sample_id, "order": list(order), "ns": durations}, results
 
 
 def resource_probe(call, *, check, input_bytes, max_peak_bytes, timing_repeats=0):
