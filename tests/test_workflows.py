@@ -163,6 +163,7 @@ def test_vendor_lock_provenance():
         'vendor/xprobe_pytest.py': ('myon-bioinformatics/xprobe', 'scripts/xprobe_pytest.py'),
         'vendor/xprobe.py': ('myon-bioinformatics/xprobe', 'xprobe.py'),
         'vendor/xprobe-LICENSE': ('myon-bioinformatics/xprobe', 'LICENSE'),
+        'docs/direct-runtime.md': ('myon-bioinformatics/xprobe', 'docs/direct-runtime.md'),
         'vendor/gh_identity.py': ('myon-bioinformatics/gh_identity', 'gh_identity.py'),
         'vendor/gh_identity-LICENSE': ('myon-bioinformatics/gh_identity', 'LICENSE'),
         'vendor/cli_args.py': ('myon-bioinformatics/cli_args', 'cli_args.py'),

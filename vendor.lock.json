@@ -90,6 +90,15 @@
       "destination": "vendor/cli_args-LICENSE",
       "blob_sha": "4ec4989b801bf1a3df6184d21f79e6e7ed5931f6",
       "sha256": "15f66204c4a6a1ce0c94f0ed4319ff9400f872e85fd32c95f21695c2f231af59"
+    },
+    {
+      "repository": "myon-bioinformatics/xprobe",
+      "ref": "main",
+      "commit": "642999cea4185a68bffa7f7ccc46bd78dde03e5a",
+      "source": "docs/direct-runtime.md",
+      "destination": "docs/direct-runtime.md",
+      "blob_sha": "f597b5df02003b6cbac4916ffb05cb14470f3476",
+      "sha256": "6899afe031250f21c777b0eb0046515f653f6549dff64d521b1b6fe79bb0f438"
     }
   ]
 }

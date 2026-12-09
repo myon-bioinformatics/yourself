@@ -1,2 +1,3 @@
 # Preserve upstream bytes for lock digest verification on every OS.
 vendor/* -text
+docs/direct-runtime.md -text
