@@ -125,28 +125,6 @@ def test_setup_uv_activates_each_requested_python_without_cache():
             assert sync['run'].strip() == 'uv sync --locked'
 
 
-# ── the vendor enrollment step fails closed ───────────────────────────────────────────────────
-
-def test_failed_vendor_operation_does_not_execute_check(tmp_path):
-    step_name = 'Exercise canonical GHI enrollment'
-    mode = 'enroll'
-    ci = _workflow('ci.yml')
-    step = next(s for s in ci['jobs']['resolve-vendor']['steps'] if s.get('name') == step_name)
-    assert step['run'].strip() == 'python -S scripts/ci_checks.py enroll-ghi'
-    tool = tmp_path / '.vendor-sync-tools/tools/vendor_sync.py'
-    tool.parent.mkdir(parents=True)
-    tool.write_text('import pathlib, sys\n'
-                    f'if sys.argv[1] == {mode!r}: sys.exit(2)\n'
-                    'pathlib.Path("check-ran").touch()\n', encoding='utf-8')
-    vendor = tmp_path / 'vendor'
-    vendor.mkdir()
-    for name in ('gh_identity.py', 'gh_identity-LICENSE'):
-        (vendor / name).write_bytes(b'locked fixture\n')
-    result = subprocess.run([sys.executable, '-S', str(ROOT / 'scripts/ci_checks.py'), 'enroll-ghi'], cwd=tmp_path)
-    assert result.returncode == 2
-    assert not (tmp_path / 'check-ran').exists()
-
-
 # ── canonical vendor evidence staging against real locked bytes ───────────────────────────────
 
 @pytest.mark.skipif(not (ROOT / '.vendor-sync-tools/tools/vendor_stage.py').is_file(),
@@ -164,12 +142,15 @@ def test_vendor_lock_provenance():
         'vendor/xprobe.py': ('myon-bioinformatics/xprobe', 'xprobe.py'),
         'vendor/xprobe-LICENSE': ('myon-bioinformatics/xprobe', 'LICENSE'),
         'docs/direct-runtime.md': ('myon-bioinformatics/xprobe', 'docs/direct-runtime.md'),
-        'vendor/gh_identity.py': ('myon-bioinformatics/gh_identity', 'gh_identity.py'),
-        'vendor/gh_identity-LICENSE': ('myon-bioinformatics/gh_identity', 'LICENSE'),
         'vendor/cli_args.py': ('myon-bioinformatics/cli_args', 'cli_args.py'),
         'vendor/cli_args-LICENSE': ('myon-bioinformatics/cli_args', 'LICENSE'),
     })
     assert Path(xprobe.__file__).resolve() == ROOT / 'vendor/xprobe.py'
+    # Unused enrollment-only copies must not be restored by the local lock.
+    retired = {'vendor/gh_identity.py', 'vendor/gh_identity-LICENSE'}
+    lock = json.loads((ROOT / 'vendor.lock.json').read_text(encoding='utf-8'))
+    assert retired.isdisjoint(row['destination'] for row in lock['files'])
+    assert not any((ROOT / path).exists() for path in retired)
 
 
 def test_public_vendor_ci_updates_without_repository_writes():
@@ -186,20 +167,15 @@ def test_public_vendor_ci_updates_without_repository_writes():
     assert not any('vendor_sync.py promote' in s.get('run', '') for steps in (resolve, test) for s in steps)
     assert not any('vendor_sync.py update' in s.get('run', '') for steps in (resolve, test) for s in steps)
     baseline = next(i for i,s in enumerate(resolve) if s.get('name') == 'Verify checked-in vendor copies')
-    enroll = next(i for i,s in enumerate(resolve) if s.get('name') == 'Exercise canonical GHI enrollment')
     materialize = next(i for i,s in enumerate(resolve) if s.get('name') == 'Recreate locked vendor files from GitHub')
-    assert baseline < enroll < materialize
-    assert 'if' not in resolve[enroll]
-    assert resolve[enroll]['run'].strip() == 'python -S scripts/ci_checks.py enroll-ghi'
+    assert baseline < materialize
     assert resolve[materialize]['run'] == 'python -S .vendor-sync-tools/tools/vendor_sync.py recreate --manifest vendor.lock.json'
     assert not any('vendor_sync.py materialize' in s.get('run', '') for s in resolve)
     download = next(i for i,s in enumerate(test) if s.get('uses', '').startswith('actions/download-artifact@'))
     verify = next(i for i,s in enumerate(test) if s.get('name') == 'Verify resolved vendor snapshot')
     assert test[download]['with']['name'] == 'vendor-snapshot'
-    smoke = next(i for i,s in enumerate(test) if s.get('name') == 'Verify enrolled GHI is stdlib-loadable')
     run_tests = next(i for i,s in enumerate(test) if s.get('name') == 'Test with branch coverage')
-    assert download < verify < smoke < run_tests
-    assert test[smoke]['run'].strip() == 'python -S vendor/gh_identity.py capabilities'
+    assert download < verify < run_tests
     assert 'vendor_sync.py check' in test[verify]['run']
     assert all('vendor_sync.py promote' not in s.get('run', '') for s in test)
     for steps, name in ((resolve, 'Preserve resolved vendor snapshot'), (test, 'Preserve vendor lock used by this run')):
@@ -215,6 +191,7 @@ def test_public_vendor_ci_updates_without_repository_writes():
     for steps in (resolve, test):
         assert all(s['with']['persist-credentials'] == 'false' for s in steps if s.get('uses','').startswith('actions/checkout@'))
     text = (ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8')
+    assert not any(word in text for word in ('enroll-ghi', 'vendor/gh_identity.py', 'vendor-enrollment.json'))
     assert not any(word in text for word in ('VENDOR_UPDATE_TOKEN', 'VENDOR_UPDATES_ENABLED', 'GH_TOKEN', 'git push', 'git commit', 'gh pr', 'continue-on-error'))
 
 
