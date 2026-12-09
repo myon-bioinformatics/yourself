@@ -46,6 +46,7 @@ def test_vendor_lock_matches_checked_in_bytes_and_accepted_commits():
         "vendor/py_launch.cjs": (fleet.PARENT, "tools/py_launch.cjs"),
         "vendor/fleet_check.py": (fleet.PARENT, "tools/fleet_check.py"),
         "vendor/myon-bioinformatics-LICENSE": (fleet.PARENT, "LICENSE"),
+        "AGENTS.md": (fleet.PARENT, "templates/agents/yourself.md"),  # 📜 written for this repository in the parent
         "vendor/cli_args.py": ("myon-bioinformatics/cli_args", "cli_args.py"),
         "vendor/cli_args-LICENSE": ("myon-bioinformatics/cli_args", "LICENSE"),
     })

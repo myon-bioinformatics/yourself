@@ -81,6 +81,15 @@
       "destination": "docs/direct-runtime.md",
       "blob_sha": "f597b5df02003b6cbac4916ffb05cb14470f3476",
       "sha256": "6899afe031250f21c777b0eb0046515f653f6549dff64d521b1b6fe79bb0f438"
+    },
+    {
+      "repository": "myon-bioinformatics/myon-bioinformatics",
+      "ref": "main",
+      "commit": "5c2e011771d75ba7473381bb606bce4d7e88fce4",
+      "source": "templates/agents/yourself.md",
+      "destination": "AGENTS.md",
+      "blob_sha": "0a0d82218776db49cdc3ca42d1d02b1b9ce885c8",
+      "sha256": "bdb645d52838a63a564c324b72ffb034617152199333b061eee7bdd010b9f6bd"
     }
   ]
 }
