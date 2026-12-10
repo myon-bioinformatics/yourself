@@ -18,7 +18,22 @@ def main():
         "", "*", "localhost,127.0.0.0/8", "::1/128",
         "::1%lo/128", "fe80::%eth0/64", "::1%lo/129",
     )
+    # Deterministic mocked OS counters exercise the new API on both versions.
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    rss = {}
+    resource = SimpleNamespace(RUSAGE_SELF=0, RUSAGE_CHILDREN=-1,
+                               getrusage=lambda who: SimpleNamespace(ru_maxrss=123 if who == 0 else 456))
+    with patch.dict(sys.modules, {"resource": resource}):
+        for platform, scale in (("linux", 1024), ("darwin", 1), ("win32", None)):
+            with patch.object(sys, "platform", platform):
+                for scope, expected in (("self", 123), ("waited_children", 456)):
+                    record = yourself.process_peak_rss(scope=scope)
+                    assert record["measured"] is (scale is not None)
+                    assert record["peak_rss_bytes"] == (None if scale is None else expected * scale)
+                    rss[platform + "/" + scope] = record
     output = {
+        "process_peak_rss": rss,
         "no_proxy": {value: yourself.no_proxy_covers(value) for value in values},
         "report_json": yourself.to_json(facts),
         "report_markdown": yourself.to_markdown(facts),
