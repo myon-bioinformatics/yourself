@@ -32,7 +32,20 @@ def main():
                     assert record["measured"] is (scale is not None)
                     assert record["peak_rss_bytes"] == (None if scale is None else expected * scale)
                     rss[platform + "/" + scope] = record
+    from tempfile import TemporaryDirectory
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        (root / "self").mkdir()
+        (root / "self" / "status").write_bytes(b"VmRSS:\t123 kB\nVmHWM: 456 kB\n")
+        resident = {}
+        for platform in ("linux", "darwin", "win32"):
+            with patch.object(sys, "platform", platform):
+                result = yourself.process_resident_rss(proc_root=root)
+                assert result["measured"] is (platform == "linux")
+                assert result["resident_rss_bytes"] == (123 * 1024 if platform == "linux" else None)
+                resident[platform] = result
     output = {
+        "process_resident_rss": resident,
         "process_peak_rss": rss,
         "no_proxy": {value: yourself.no_proxy_covers(value) for value in values},
         "report_json": yourself.to_json(facts),

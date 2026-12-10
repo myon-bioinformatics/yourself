@@ -569,3 +569,50 @@ def test_process_peak_rss_read_error_and_missing_resource(monkeypatch):
 def test_process_peak_rss_rejects_invalid_scope():
     with pytest.raises(ValueError, match="scope"):
         yourself.process_peak_rss(scope="tree_total")
+
+
+@pytest.mark.parametrize("pid", [None, 123])
+@pytest.mark.parametrize("value", [0, 321])
+def test_process_resident_rss_linux(monkeypatch, tmp_path, pid, value):
+    monkeypatch.setattr(yourself.sys, "platform", "linux")
+    directory = tmp_path / ("self" if pid is None else str(pid))
+    directory.mkdir()
+    (directory / "status").write_bytes(f"Name:\tfixture\nVmHWM:\t999 kB\nVmRSS:\t{value} kB\n".encode())
+    assert yourself.process_resident_rss(pid, proc_root=tmp_path) == {
+        "pid": pid, "measured": True, "resident_rss_bytes": value * 1024, "reason": None}
+
+
+@pytest.mark.parametrize("data,reason", [
+    (b"", "counter_missing"),
+    (b"VmHWM: 999 kB\n", "counter_missing"),
+    (b"VmRSS: -1 kB\n", "invalid_counter"),
+    (b"VmRSS: 1 MB\n", "invalid_counter"),
+    (b"VmRSS: 1.5 kB\n", "invalid_counter"),
+    (b"VmRSS: 1\n", "invalid_counter"),
+    (b"VmRSS: 1 kB\nVmRSS: 2 kB\n", "duplicate_counter"),
+    (b"VmRSS: 1 kB\n" + b"x" * 65536, "status_limit"),
+    (None, "FileNotFoundError"),
+])
+def test_process_resident_rss_incomplete(monkeypatch, tmp_path, data, reason):
+    monkeypatch.setattr(yourself.sys, "platform", "linux")
+    (tmp_path / "self").mkdir()
+    if data is not None:
+        (tmp_path / "self" / "status").write_bytes(data)
+    assert yourself.process_resident_rss(proc_root=tmp_path) == {
+        "pid": None, "measured": False, "resident_rss_bytes": None, "reason": reason}
+
+
+@pytest.mark.parametrize("platform", ["darwin", "win32", "freebsd"])
+def test_process_resident_rss_unsupported(monkeypatch, tmp_path, platform):
+    (tmp_path / "self").mkdir()
+    (tmp_path / "self" / "status").write_bytes(b"VmRSS: 321 kB\n")
+    monkeypatch.setattr(yourself.sys, "platform", platform)
+    assert yourself.process_resident_rss(proc_root=tmp_path) == {
+        "pid": None, "measured": False, "resident_rss_bytes": None,
+        "reason": "unsupported_platform"}
+
+
+@pytest.mark.parametrize("pid", [0, -1, True, 2**31, "self", "../other"])
+def test_process_resident_rss_invalid_pid(pid):
+    with pytest.raises(ValueError, match="pid"):
+        yourself.process_resident_rss(pid)
