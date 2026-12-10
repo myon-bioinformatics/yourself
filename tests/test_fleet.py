@@ -81,7 +81,7 @@ def test_benchmark_parity_in_both_interpreter_modes(optimized, mismatch):
 
 def test_ci_provisions_node_before_tests():
     job = fleet.workflow_job(ROOT, "test")
-    assert "node-version: '26'" in job
+    assert "node-version: '26.15.0'" in job
     assert "node_major=" not in job
     assert job.index("actions/setup-node@") < job.index("name: Test with branch coverage")
 
