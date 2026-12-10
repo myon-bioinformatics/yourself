@@ -504,3 +504,68 @@ def test_direct_paths_and_no_proxy(monkeypatch):
         assert row["status"] == status and row["via"] == "direct"
     [row] = yourself.reach(["h.example"], environ={"HTTPS_PROXY": "http://proxy.example:3128"})
     assert (row["status"], row["detail"]) == ("unreachable", "PermissionError")
+
+
+@pytest.mark.parametrize("platform,scale", [("linux", 1024), ("darwin", 1)])
+@pytest.mark.parametrize("scope,selector", [("self", 0), ("waited_children", -1)])
+def test_process_peak_rss_units_and_scope(monkeypatch, platform, scale, scope, selector):
+    import sys
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    getrusage = Mock(return_value=SimpleNamespace(ru_maxrss=123))
+    monkeypatch.setitem(sys.modules, "resource", SimpleNamespace(
+        RUSAGE_SELF=0, RUSAGE_CHILDREN=-1, getrusage=getrusage))
+    monkeypatch.setattr(yourself.sys, "platform", platform)
+    assert yourself.process_peak_rss(scope=scope) == {
+        "scope": scope, "measured": True, "peak_rss_bytes": 123 * scale, "reason": None}
+    getrusage.assert_called_once_with(selector)
+
+
+@pytest.mark.parametrize("platform", ["win32", "freebsd"])
+def test_process_peak_rss_unsupported_platform(monkeypatch, platform):
+    import sys
+    from unittest.mock import Mock
+
+    fake = Mock()
+    monkeypatch.setitem(sys.modules, "resource", fake)
+    monkeypatch.setattr(yourself.sys, "platform", platform)
+    assert yourself.process_peak_rss() == {
+        "scope": "self", "measured": False, "peak_rss_bytes": None,
+        "reason": "unsupported_platform"}
+    fake.getrusage.assert_not_called()
+
+
+@pytest.mark.parametrize("counter", [-1, True, 1.5, None, 0])
+def test_process_peak_rss_counter_validation(monkeypatch, counter):
+    import sys
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(yourself.sys, "platform", "linux")
+    monkeypatch.setitem(sys.modules, "resource", SimpleNamespace(
+        RUSAGE_SELF=0, getrusage=lambda _: SimpleNamespace(ru_maxrss=counter)))
+    result = yourself.process_peak_rss()
+    assert result["measured"] is (type(counter) is int and counter == 0)
+    assert result["peak_rss_bytes"] == (0 if result["measured"] else None)
+    assert result["reason"] == (None if result["measured"] else "invalid_counter")
+
+
+def test_process_peak_rss_read_error_and_missing_resource(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    monkeypatch.setattr(yourself.sys, "platform", "linux")
+    for error in (OSError, ValueError, AttributeError):
+        monkeypatch.setitem(sys.modules, "resource", SimpleNamespace(
+            RUSAGE_SELF=0, getrusage=Mock(side_effect=error("unavailable"))))
+        result = yourself.process_peak_rss()
+        assert not result["measured"] and result["peak_rss_bytes"] is None
+        assert result["reason"] == error.__name__
+    monkeypatch.setitem(sys.modules, "resource", None)
+    assert yourself.process_peak_rss()["reason"] == "unsupported_resource_module"
+
+
+def test_process_peak_rss_rejects_invalid_scope():
+    with pytest.raises(ValueError, match="scope"):
+        yourself.process_peak_rss(scope="tree_total")

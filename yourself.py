@@ -13,7 +13,7 @@ __version__ = "0.6.0"
 __all__ = ["collect", "directory_summary", "directory_inventory", "to_json", "to_markdown", "to_text",
            "command_inventory", "workspace_facts", "listener_ports", "diagnose",
            "network_facts", "container_facts", "probe", "probe_all", "hosts_facts", "no_proxy_covers",
-           "resource_facts", "session_facts", "process_facts", "runner_fingerprint", "runner_fingerprint_summary",
+           "resource_facts", "session_facts", "process_facts", "process_peak_rss", "runner_fingerprint", "runner_fingerprint_summary",
            "reach", "runtime_facts", "python_packages",
            "main"]
 
@@ -762,6 +762,36 @@ def process_facts(pid=None):
         except OSError as error:
             facts[key] = _soft_err(type(error).__name__, errno=error.errno)
     return facts
+
+
+def process_peak_rss(*, scope="self"):
+    """Read the OS peak-RSS counter in bytes, without launching a process.
+
+    Linux reports KiB, macOS reports bytes. WSL uses the Linux counter.
+    The waited_children scope is the OS RUSAGE_CHILDREN observation, not a
+    concurrent process-tree sum or an isolated invocation measurement.
+    A lifetime high-water mark is not current RSS or Python allocation size.
+    Unsupported or failed observations have no numeric value.
+    """
+    if scope not in ("self", "waited_children"):
+        raise ValueError("scope must be self or waited_children")
+    facts = {"scope": scope, "measured": False, "peak_rss_bytes": None,
+             "reason": None}
+    if sys.platform not in ("linux", "darwin"):
+        return {**facts, "reason": "unsupported_platform"}
+    try:
+        import resource
+    except ImportError:
+        return {**facts, "reason": "unsupported_resource_module"}
+    try:
+        who = resource.RUSAGE_SELF if scope == "self" else resource.RUSAGE_CHILDREN
+        rss = resource.getrusage(who).ru_maxrss
+    except (OSError, ValueError, AttributeError) as error:
+        return {**facts, "reason": type(error).__name__}
+    if type(rss) is not int or rss < 0:
+        return {**facts, "reason": "invalid_counter"}
+    return {**facts, "measured": True,
+            "peak_rss_bytes": rss * (1024 if sys.platform == "linux" else 1)}
 
 
 def _read_soft(path):
