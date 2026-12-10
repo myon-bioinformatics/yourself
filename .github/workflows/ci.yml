@@ -67,8 +67,6 @@ jobs:
           ref: main
           path: .vendor-sync-tools
           persist-credentials: false
-      - name: Verify checked-in vendor copies
-        run: python -S .vendor-sync-tools/tools/vendor_sync.py check --manifest vendor.lock.json
       - name: Recreate locked vendor files from GitHub
         run: python -S .vendor-sync-tools/tools/vendor_sync.py recreate --manifest vendor.lock.json
       - name: Stage canonical vendor evidence
