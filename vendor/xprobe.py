@@ -115,6 +115,22 @@ def _local_rename_sites(source, tree, original, names, scope):
             for part in parts if isinstance(part, ast.Name) and part.id in names}
 
 
+def _decode_mutation_source(source):
+    """Reject encodings that would silently rewrite unedited source bytes."""
+    import io
+    import tokenize
+
+    encoding, _ = tokenize.detect_encoding(io.BytesIO(source).readline)
+    original = source.decode(encoding)
+    try:
+        round_trip = original.encode(encoding)
+    except UnicodeError as exc:
+        raise ValueError("mutation source encoding is not byte-round-trippable") from exc
+    if round_trip != source:
+        raise ValueError("mutation source encoding is not byte-round-trippable")
+    return original, encoding
+
+
 def rename_python_names(source, names, *, max_bytes=32 * 1024 * 1024, scope=None):
     """Rename explicit Python NAME tokens without rewriting strings or comments.
 
@@ -125,6 +141,7 @@ def rename_python_names(source, names, *, max_bytes=32 * 1024 * 1024, scope=None
     collisions (even outside the selected function) and unmatched AST sites
     fail closed. Only LF and CRLF physical line endings are supported.
     Bare CR is rejected because tokenizer and AST line handling can differ.
+    Source encodings must round-trip the original bytes without normalization.
     Both the source and candidate must compile without execution; invalid
     rename configurations are rejected before any relocation observation.
     This is not a general-purpose refactoring engine.
@@ -156,8 +173,7 @@ def rename_python_names(source, names, *, max_bytes=32 * 1024 * 1024, scope=None
         compile(tree, "<xprobe-rename-source>", "exec", dont_inherit=True)
     except SyntaxError as exc:
         raise ValueError("rename source does not compile") from exc
-    encoding, _ = tokenize.detect_encoding(io.BytesIO(source).readline)
-    original = source.decode(encoding)
+    original, encoding = _decode_mutation_source(source)
     # tokenize receives readline-delimited bytes, whereas ast.parse accepts
     # bare CR as a physical newline. A NAME just after bare CR can be missed
     # without making the edited source invalid. Reject before any edits.
@@ -215,41 +231,55 @@ def rename_python_names(source, names, *, max_bytes=32 * 1024 * 1024, scope=None
     return result
 
 
-def _delete_python_definitions(source, names):
-    """Remove only unique top-level def/async def/class declarations.
+def _delete_python_statements(source, definitions=None, imports=None):
+    """Remove explicit unique top-level definitions and single-binding imports.
 
     Preserve physical line endings for diagnostic locations. Reject any edit
     that changes the remaining Python AST, including detached decorators.
     Both source and candidate must compile before observations, even if the
     caller's observer would not import the edited file.
+    Source encodings must round-trip the original bytes without normalization.
     This is not scope-aware dead-code analysis.
     """
     import io
-    import tokenize
 
-    if (not isinstance(names, (list, tuple)) or not names
-            or any(not isinstance(name, str) or not name.isascii()
-                   or not name.isidentifier() for name in names)
-            or len(set(names)) != len(names)):
-        raise ValueError("expected unique explicit Python definition names")
+    for names, kind in ((definitions, "definition"), (imports, "import binding")):
+        if names is not None and (
+                not isinstance(names, (list, tuple)) or not names
+                or any(not isinstance(name, str) or not name.isascii()
+                       or not name.isidentifier() for name in names)
+                or len(set(names)) != len(names)):
+            raise ValueError("expected unique explicit Python " + kind + " names")
     try:
         compile(source, "<xprobe-deletion-source>", "exec", dont_inherit=True)
         tree = ast.parse(source)
     except SyntaxError as exc:
         raise ValueError("deletion source does not compile") from exc
     try:
-        encoding, _ = tokenize.detect_encoding(io.BytesIO(source).readline)
-        lines = list(io.StringIO(source.decode(encoding), newline=""))
+        original, encoding = _decode_mutation_source(source)
+        lines = list(io.StringIO(original, newline=""))
         removed = []
-        for name in names:
+        for name in definitions or ():
             matches = [node for node in tree.body
                        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
                        and node.name == name]
             if len(matches) != 1:
                 raise ValueError("expected one top-level definition: " + name)
-            node = matches[0]
+            removed.append(matches[0])
+        for name in imports or ():
+            matches = [node for node in tree.body
+                       if isinstance(node, (ast.Import, ast.ImportFrom))
+                       and any((alias.asname or alias.name.split(".", 1)[0]) == name
+                               for alias in node.names)]
+            if (len(matches) != 1 or len(matches[0].names) != 1
+                    or (isinstance(matches[0], ast.ImportFrom)
+                        and matches[0].module == "__future__")):
+                raise ValueError("expected one top-level single-binding ordinary import: " + name)
+            removed.append(matches[0])
+        for node in removed:
             start = node.lineno
-            if node.decorator_list:
+            if getattr(node, "decorator_list", ()):
+                name = node.name
                 start = min(decorator.lineno for decorator in node.decorator_list)
                 while start and not lines[start - 1].startswith("@"):
                     start -= 1
@@ -258,7 +288,6 @@ def _delete_python_definitions(source, names):
             for index in range(start - 1, node.end_lineno):
                 line = lines[index]
                 lines[index] = line[len(line.rstrip("\r\n")):]
-            removed.append(node)
         candidate = "".join(lines).encode(encoding)
         expected = ast.Module(body=[node for node in tree.body if node not in removed],
                               type_ignores=tree.type_ignores)
@@ -313,13 +342,15 @@ def relocation_factor_cases(factor_ids, *, seed=0, combination_count=32, max_ord
 
 def relocation_probe(root, files, *, observe, max_bytes=32 * 1024 * 1024,
                      python_renames=None, delete_files=None, python_deletions=None,
-                     python_rename_scopes=None):
+                     python_rename_scopes=None, python_import_deletions=None):
     """Compare observations of a declared file set at two physical placements.
 
     files maps original portable POSIX-relative file names to relocated names.
-    Windows device names, invalid characters, trailing dot/space components,
+    Windows device names, invalid characters (including Unicode surrogates),
+    trailing dot/space components,
     and inconsistent case spellings of shared directories are rejected on
-    every host before either observation.
+    every host before either observation. Declared source paths cannot
+    traverse symbolic links or Windows directory junctions below the root.
     observe(workspace, placements) receives a fresh temporary directory and
     original-name -> absolute staged Path mapping; return comparable bytes.
     A raised Exception denotes a failed execution. A baseline failure is not
@@ -331,16 +362,23 @@ def relocation_probe(root, files, *, observe, max_bytes=32 * 1024 * 1024,
     Only the relocated snapshot is rewritten.
     For an isolated deletion trial, use an identity layout and explicit
     delete_files (original file names) and/or python_deletions (original
-    Python file -> unique top-level def/class names). The baseline includes
-    all declared files; the candidate excludes the removed files and
-    definitions. Deleted files are absent from placements. Deletion uses
+    Python file -> unique top-level def/class names) and/or
+    python_import_deletions (original Python file -> unique top-level
+    single-binding ordinary import names, identified by their local binding).
+    Grouped imports, future imports, star imports and ambiguous bindings are
+    not supported. The baseline includes all declared files; the candidate
+    excludes the selected files and statements. Deleted files are absent
+    from placements. Deletion uses
     xprobe-deletion/1 with candidate_sha256 and deletion_failed; a passing
     observation is evidence only for the declared observer, not proof that
     no other consumer depends on the removed code. Do not combine deletion
     with relocation or renaming; run separate trials to isolate causes.
     The mutation plan counts actual relative-path, byte and deletion changes
     in the prepared snapshot. Both placements and receipt metadata are fixed
-    before the baseline observer runs. A root-only relocation is not evidence of a
+    before the baseline observer runs. Both file layouts are staged before
+    observation; filesystem setup errors propagate without observing either.
+    The baseline workspace is cleaned before candidate observation.
+    A root-only relocation is not evidence of a
     relative-path or name change. candidate_attempted distinguishes a plan
     from an attempted candidate observation after a successful baseline.
     This is not a sandbox. Only trusted source trees/callables are supported.
@@ -368,7 +406,8 @@ def relocation_probe(root, files, *, observe, max_bytes=32 * 1024 * 1024,
             raise ValueError("expected POSIX-relative file name")
         for part in result:
             if (part.endswith((".", " "))
-                    or any(ord(char) < 32 or char in '<>:"\\|?*' for char in part)
+                    or any(ord(char) < 32 or 0xD800 <= ord(char) <= 0xDFFF
+                           or char in '<>:"\\|?*' for char in part)
                     or part.partition(".")[0].rstrip(" ").upper() in devices):
                 raise ValueError("nonportable file placement")
         return result
@@ -401,7 +440,8 @@ def relocation_probe(root, files, *, observe, max_bytes=32 * 1024 * 1024,
                        or not scope.isidentifier()
                        for name, scope in python_rename_scopes.items())):
             raise ValueError("python_rename_scopes must select declared rename files and functions")
-    deletion = delete_files is not None or python_deletions is not None
+    deletion = any(value is not None for value in
+                   (delete_files, python_deletions, python_import_deletions))
     deleted = ()
     if deletion:
         if python_renames is not None or any(name != target for name, target in files.items()):
@@ -412,12 +452,14 @@ def relocation_probe(root, files, *, observe, max_bytes=32 * 1024 * 1024,
                     or len(set(delete_files)) != len(delete_files)):
                 raise ValueError("delete_files must name unique declared files")
             deleted = tuple(delete_files)
-        if python_deletions is not None:
-            if not isinstance(python_deletions, dict) or not python_deletions:
-                raise ValueError("python_deletions must be a nonempty mapping")
-            if any(name not in files or name in deleted or not name.endswith(".py")
-                   for name in python_deletions):
-                raise ValueError("definition deletion requires a retained declared Python file")
+        for rules, label in ((python_deletions, "python_deletions"),
+                             (python_import_deletions, "python_import_deletions")):
+            if rules is not None:
+                if not isinstance(rules, dict) or not rules:
+                    raise ValueError(label + " must be a nonempty mapping")
+                if any(name not in files or name in deleted or not name.endswith(".py")
+                       or names is None for name, names in rules.items()):
+                    raise ValueError("statement deletion requires a retained declared Python file and names")
         if len(deleted) == len(files):
             raise ValueError("deletion must retain at least one declared file")
     root = Path(root).resolve(strict=True)
@@ -429,8 +471,8 @@ def relocation_probe(root, files, *, observe, max_bytes=32 * 1024 * 1024,
         source = root
         for part in parts(name):
             source = source / part
-            if source.is_symlink():
-                raise ValueError("symlink in declared source path")
+            if source.is_symlink() or source.is_junction():
+                raise ValueError("symlink or junction in declared source path")
         if not source.is_file():
             raise ValueError("declared source is not a regular file: " + name)
         with source.open("rb") as stream:
@@ -441,10 +483,11 @@ def relocation_probe(root, files, *, observe, max_bytes=32 * 1024 * 1024,
         snapshots[name] = (data, stat.S_IMODE(source.stat().st_mode))
 
     mutated = {name: value for name, value in snapshots.items() if name not in deleted}
-    if python_deletions is not None:
-        for name, names in python_deletions.items():
-            data, mode = mutated[name]
-            mutated[name] = (_delete_python_definitions(data, names), mode)
+    definitions = python_deletions or {}
+    imports = python_import_deletions or {}
+    for name in sorted(definitions.keys() | imports.keys()):
+        data, mode = mutated[name]
+        mutated[name] = (_delete_python_statements(data, definitions.get(name), imports.get(name)), mode)
     if python_renames is not None:
         if not isinstance(python_renames, dict) or not python_renames:
             raise ValueError("python_renames must be a nonempty mapping")
@@ -457,24 +500,28 @@ def relocation_probe(root, files, *, observe, max_bytes=32 * 1024 * 1024,
         if sum(len(data) for data, _ in mutated.values()) > max_bytes:
             raise ValueError("mutated files exceed max_bytes")
 
-    def run(layout, prefix, contents):
-        with tempfile.TemporaryDirectory(prefix=prefix) as directory:
-            workspace = Path(directory)
-            placements = {}
-            for name, destination in layout.items():
-                target = workspace.joinpath(*parts(destination))
-                target.parent.mkdir(parents=True, exist_ok=True)
-                data, mode = contents[name]
-                target.write_bytes(data)
-                target.chmod(mode)
-                placements[name] = target
-            try:
-                value = observe(workspace, placements)
-            except Exception as exc:
-                return None, type(exc).__name__
-            if not isinstance(value, bytes):
-                raise TypeError("observe must return bytes")
-            return hashlib.sha256(value).hexdigest(), None
+    def stage(workspace, layout, contents):
+        placements = {}
+        for name, destination in layout.items():
+            target = workspace.joinpath(*parts(destination))
+            target.parent.mkdir(parents=True, exist_ok=True)
+            data, mode = contents[name]
+            # Refuse filesystem-specific aliases rather than overwrite a
+            # previously staged declaration (e.g. a Windows short name).
+            with target.open("xb") as stream:
+                stream.write(data)
+            target.chmod(mode)
+            placements[name] = target
+        return placements
+
+    def run(workspace, placements):
+        try:
+            value = observe(workspace, placements)
+        except Exception as exc:
+            return None, type(exc).__name__
+        if not isinstance(value, bytes):
+            raise TypeError("observe must return bytes")
+        return hashlib.sha256(value).hexdigest(), None
 
     mutation_plan = {
         "workspace_root_changed": True,
@@ -492,20 +539,31 @@ def relocation_probe(root, files, *, observe, max_bytes=32 * 1024 * 1024,
         del result["relocated_sha256"]
         result.update(candidate_sha256=None, deleted_files=sorted(deleted),
                       deleted_definitions={name: sorted(names)
-                                           for name, names in sorted((python_deletions or {}).items())})
+                                           for name, names in sorted(definitions.items())})
+        if python_import_deletions is not None:
+            result["deleted_imports"] = {name: sorted(names) for name, names in sorted(imports.items())}
     if python_renames is not None:
         result["renamed_files"] = len(python_renames)
         result["rename_rules"] = sum(len(names) for names in python_renames.values())
     if python_rename_scopes is not None:
         result["rename_scopes"] = dict(sorted(python_rename_scopes.items()))
-    # Do not reread caller-owned mutable configuration after observing either layout.
-    baseline, error = run({name: name for name in files}, "xprobe-baseline-", snapshots)
-    result.update(baseline_sha256=baseline, error_type=error)
-    if error is not None:
-        return result
-    result["candidate_attempted"] = True
-    candidate, error = run(candidate_layout, "xprobe-deleted-" if deletion
-                           else "xprobe-relocated 日本語 ", mutated)
+    # Stage both placements before observation so filesystem-specific setup
+    # errors cannot leave a successful baseline as apparent mutation evidence.
+    # A staging error propagates; it is not an observer execution failure.
+    prefix = "xprobe-deleted-" if deletion else "xprobe-relocated 日本語 "
+    with tempfile.TemporaryDirectory(prefix=prefix) as directory:
+        candidate_root = Path(directory)
+        candidate_paths = stage(candidate_root, candidate_layout, mutated)
+        with tempfile.TemporaryDirectory(prefix="xprobe-baseline-") as directory:
+            baseline_root = Path(directory)
+            baseline_paths = stage(baseline_root, {name: name for name in files}, snapshots)
+            baseline, error = run(baseline_root, baseline_paths)
+            result.update(baseline_sha256=baseline, error_type=error)
+            if error is not None:
+                return result
+        # The baseline workspace has been cleaned before candidate observation.
+        result["candidate_attempted"] = True
+        candidate, error = run(candidate_root, candidate_paths)
     result["candidate_sha256" if deletion else "relocated_sha256"] = candidate
     result["error_type"] = error
     result["status"] = (("deletion_failed" if deletion else "relocated_failed") if error is not None else
@@ -2001,6 +2059,9 @@ def python_ast_mutation_catalog(source, *, max_bytes=1_000_000,
     module docstring and __main__ guard comparisons/not. Other docstrings
     remain candidates. The source is parsed once for site discovery, not once
     per candidate. Equivalent means equal reparsed AST, not semantic equivalence.
+    Source and every emitted candidate must compile without execution. An
+    invalid source raises SyntaxError; an invalid candidate rejects the entire
+    catalog with its site ID, not a partially successful mutation inventory.
     Limits fail closed; callers own execution, scoring and test isolation.
     """
     if not isinstance(source, str):
@@ -2011,6 +2072,7 @@ def python_ast_mutation_catalog(source, *, max_bytes=1_000_000,
     if len(source.encode("utf-8")) > max_bytes:
         raise ValueError("source exceeds byte limit")
     tree = ast.parse(source)
+    compile(tree, "<xprobe-ast-source>", "exec", dont_inherit=True)
     doc = tree.body[0].value if tree.body and isinstance(tree.body[0], ast.Expr) else None
     flips = {ast.Eq: ast.NotEq, ast.NotEq: ast.Eq, ast.In: ast.NotIn,
              ast.NotIn: ast.In, ast.Is: ast.IsNot, ast.IsNot: ast.Is}
@@ -2070,7 +2132,12 @@ def python_ast_mutation_catalog(source, *, max_bytes=1_000_000,
         output_bytes += len(changed.encode("utf-8"))
         if output_bytes > max_output_bytes:
             raise ValueError("mutation output byte limit exceeded")
-        if ast.dump(ast.parse(changed), include_attributes=False) == original:
+        try:
+            reparsed = ast.parse(changed)
+            compile(reparsed, "<xprobe-ast-candidate>", "exec", dont_inherit=True)
+        except SyntaxError as exc:
+            raise ValueError(f"mutation {kind}-{index} does not compile") from exc
+        if ast.dump(reparsed, include_attributes=False) == original:
             equivalent += 1
         else:
             mutants.append({"name": f"{kind}-{index}", "kind": kind,
