@@ -34,6 +34,7 @@ The standard-library runtime supports Python 3.12+. CI uses Python 3.15 for the 
 | `collect(...)` | OS and Python runtime observations; optional host name and immediate directory summary. |
 | `process_facts(pid=None)` | Read-only PID, current-process PPID, and POSIX PGID/SID observations with independent error/unsupported records. |
 | `directory_summary(path, sample_size=10)` | Immediate file/directory/symlink/other counts, sorted bounded name sample and entry errors. |
+| `directory_inventory(path, max_entries=4096, max_depth=12)` | Explicit bounded recursive inventory of relative paths, kinds, regular-file sizes and mtime_ns, including ignored files; incomplete scans retain errors and limits. |
 | `to_json(facts)` | Sorted Unicode JSON, rejecting non-finite numbers. |
 | `to_markdown(facts)` | Concise report with control characters and table/HTML delimiters escaped. |
 
@@ -52,11 +53,11 @@ print(yourself.to_json(yourself.collect(include_host=True)))
 ## Supported / unsupported
 
 - Read-only OS/runtime facts using stdlib APIs; no shell, network requests (except the opt-in `--reach` handshake below), package installation, service start/stop or build execution. Fixed version-only subprocesses require `versions=True` / `--versions`.
-- Directory observation is opt-in, shallow, includes hidden names, never reads file contents and counts symlinks without following them. Symlink roots are rejected. Individual entry errors are reported; invalid/unreadable roots raise.
+- Default directory summary is opt-in and shallow. Explicit `directory_inventory()` recursively observes a trusted, quiescent directory within entry and depth limits; it includes hidden/generated files such as `__pycache__` and `*.dist-info`, without reading file contents or link targets. Symlink/reparse-point roots are rejected by the inventory; links below it are recorded, not followed. Incomplete scans retain errors and limits; an incomplete inventory cannot establish absence. Relative paths may still be sensitive. Size/mtime differences are metadata evidence, not byte identity, an import trace, or proof of a download or cache hit.
 - A sorted sample is deterministic for the same directory snapshot. Environment values can change. Filesystem races are not isolated.
 - Default output omits host name and directory. Opt-in names/paths can identify a machine or project; choose what to include before sharing.
 - The no-argument CLI also reports host name, local IPv4/IPv6 addresses, interfaces, the default gateway, DNS servers, container/VM hints (Docker, Podman, Kubernetes, containerd, LXC, hypervisor flag) and whether proxy variables are set. All of it comes from local files (`/proc`, `/sys`, `/etc/resolv.conf`, marker files); no packets, DNS lookups or commands. Proxy values are never printed because they can carry credentials. `--no-network` omits this block.
-- No environment-variable dump, username collection, recursive inventory, project inference, dependency inspection or Git identity. Repository position (repository, SHA, branch, changes) is reported by `python gh_identity.py local-position` in the [gh_identity](https://github.com/myon-bioinformatics/gh_identity) repository, not by this file, which stays dependency-free.
+- No environment-variable dump, username collection, automatic recursive inventory, project inference, dependency inspection or Git identity. Repository position (repository, SHA, branch, changes) is reported by `python gh_identity.py local-position` in the [gh_identity](https://github.com/myon-bioinformatics/gh_identity) repository, not by this file, which stays dependency-free.
 
 ## One command (`python yourself.py`)
 
