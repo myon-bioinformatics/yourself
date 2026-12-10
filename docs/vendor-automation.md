@@ -24,9 +24,9 @@ that supports hard links; it has no overwrite fallback.
 
 ## One resolved snapshot per workflow
 
-The `resolve-vendor` job checks all checked-in copies, then uses the shared
-`recreate` command to verify and fetch every locked destination before replacing
-the checkout bytes. Every OS/Python job downloads the same `vendor-snapshot`,
+The `resolve-vendor` job uses the shared `recreate` command, which checks all
+checked-in copies before fetching and verifying every locked destination and
+replacing the checkout bytes. Every OS/Python job downloads the same `vendor-snapshot`,
 verifies it offline, and runs the existing tests. No unused module is enrolled
 solely to exercise the vendor tool; its owner tests enrollment and failure paths.
 
