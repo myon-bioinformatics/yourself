@@ -3,14 +3,14 @@
 No network requests (except the opt-in ``reach`` / ``--reach`` TLS handshake),
 package installation or project-file content reads.
 Fixed version commands are available only through explicit opt-in diagnostics.
-Import is inert. Directory observations are shallow and explicitly requested.
+Import is inert. Directory observations are explicitly requested and bounded.
 """
 
 import hashlib, json, os, platform, re, shutil, stat, subprocess, sys
 from bisect import insort; from pathlib import Path
 
 __version__ = "0.6.0"
-__all__ = ["collect", "directory_summary", "to_json", "to_markdown", "to_text",
+__all__ = ["collect", "directory_summary", "directory_inventory", "to_json", "to_markdown", "to_text",
            "command_inventory", "workspace_facts", "listener_ports", "diagnose",
            "network_facts", "container_facts", "probe", "probe_all", "hosts_facts", "no_proxy_covers",
            "resource_facts", "session_facts", "process_facts", "runner_fingerprint", "runner_fingerprint_summary",
@@ -54,6 +54,74 @@ def directory_summary(path, *, sample_size=10):
                 errors.append({"name": entry.name, "reason": type(error).__name__})
     return {"path": str(path.absolute()), "counts": counts, "sample": names,
             "errors": sorted(errors, key=lambda item: item["name"])}
+
+
+def directory_inventory(path, *, max_entries=4096, max_depth=12):
+    """Observe bounded relative-path metadata, including ignored/generated files.
+
+    This is an opt-in inventory of a caller-selected, trusted, quiescent
+    directory, not a filesystem sandbox or an atomic snapshot. No file contents,
+    link targets or absolute paths are returned. Links and Windows reparse
+    points are recorded but not followed below the root. File size and mtime_ns
+    are observations, not content identity or proof of access.
+    Incomplete scans (entry/depth limits or I/O errors) must not be used to
+    assert absence. A directory at the depth limit is conservatively unobserved.
+    """
+    for name, value in (("max_entries", max_entries), ("max_depth", max_depth)):
+        if type(value) is not int or value < 1:
+            raise ValueError(name + " must be a positive integer")
+    root = Path(path)
+
+    def reparse(info):
+        return bool(getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+
+    info = root.lstat()
+    if not stat.S_ISDIR(info.st_mode) or reparse(info):
+        raise ValueError("path must be a directory, not a symlink or reparse point")
+    rows, errors, pending = [], [], [(root, 0)]
+    visited = 0
+    limits = set()
+    while pending:
+        directory, depth = pending.pop()
+        try:
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    if visited == max_entries:
+                        limits.add("max_entries")
+                        break
+                    visited += 1
+                    child = directory / entry.name
+                    relative = child.relative_to(root).as_posix()
+                    try:
+                        info = entry.stat(follow_symlinks=False)
+                    except OSError as error:
+                        errors.append({"path": relative, "reason": type(error).__name__})
+                        continue
+                    row = {"path": relative}
+                    if stat.S_ISLNK(info.st_mode):
+                        row["kind"] = "symlink"
+                    elif reparse(info):
+                        row["kind"] = "reparse_point"
+                    elif stat.S_ISDIR(info.st_mode):
+                        row["kind"] = "directory"
+                        if depth + 1 < max_depth:
+                            pending.append((child, depth + 1))
+                        else:
+                            limits.add("max_depth")
+                    elif stat.S_ISREG(info.st_mode):
+                        row.update(kind="file", size=info.st_size, mtime_ns=info.st_mtime_ns)
+                    else:
+                        row["kind"] = "other"
+                    rows.append(row)
+        except OSError as error:
+            errors.append({"path": directory.relative_to(root).as_posix(),
+                           "reason": type(error).__name__})
+        if "max_entries" in limits:
+            break
+    return {"schema_version": 1, "complete": not errors and not limits,
+            "visited": visited, "limits": sorted(limits),
+            "entries": sorted(rows, key=lambda row: row["path"]),
+            "errors": sorted(errors, key=lambda row: (row["path"], row["reason"]))}
 
 
 def collect(*, directory=None, sample_size=10, include_host=False):

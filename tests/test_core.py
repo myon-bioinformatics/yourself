@@ -43,6 +43,123 @@ def run_copy(directory, module, code):
     return run_command(Command((sys.executable, "-B", "-c", code)), cwd=directory, timeout=20)
 
 
+class DirectoryInventoryTests(unittest.TestCase):
+    def test_hidden_generated_metadata_and_no_content_reads(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "__pycache__").mkdir()
+            (root / "__pycache__" / "a.pyc").write_bytes(b"test")
+            (root / ".venv").mkdir()
+            (root / ".venv" / "demo.dist-info").mkdir()
+            (root / ".venv" / "demo.dist-info" / "INSTALLER").write_text("uv")
+            with patch.object(Path, "open", side_effect=AssertionError("content read")), \
+                 patch.object(yourself.subprocess, "Popen", side_effect=AssertionError("execution")):
+                report = yourself.directory_inventory(root)
+            self.assertTrue(report["complete"])
+            self.assertEqual(report["visited"], 5)
+            rows = {row["path"]: row for row in report["entries"]}
+            self.assertEqual(list(rows), sorted(rows))
+            self.assertEqual(rows["__pycache__/a.pyc"]["size"], 4)
+            self.assertEqual(rows[".venv/demo.dist-info/INSTALLER"]["kind"], "file")
+            self.assertNotIn(str(root), yourself.to_json(report))
+
+    def test_limits_and_exact_entry_budget(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "sub").mkdir()
+            (root / "sub" / "file").touch()
+            self.assertTrue(yourself.directory_inventory(root, max_entries=2)["complete"])
+            report = yourself.directory_inventory(root, max_entries=1)
+            self.assertFalse(report["complete"])
+            self.assertEqual(report["visited"], 1)
+            self.assertEqual(report["limits"], ["max_entries"])
+            report = yourself.directory_inventory(root, max_depth=1)
+            self.assertFalse(report["complete"])
+            self.assertEqual(report["limits"], ["max_depth"])
+            self.assertEqual(report["entries"], [{"path": "sub", "kind": "directory"}])
+            for value in (True, 0, -1, 1.0):
+                for key in ("max_entries", "max_depth"):
+                    with self.subTest(key=key, value=value), self.assertRaises(ValueError):
+                        yourself.directory_inventory(root, **{key: value})
+
+    def test_directory_error_is_not_complete(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "sub").mkdir()
+            real_scandir = yourself.os.scandir
+
+            def scan(path):
+                if Path(path) == root / "sub":
+                    raise PermissionError("do not disclose this message")
+                return real_scandir(path)
+
+            with patch.object(yourself.os, "scandir", side_effect=scan):
+                report = yourself.directory_inventory(root)
+            self.assertFalse(report["complete"])
+            self.assertEqual(report["errors"], [{"path": "sub", "reason": "PermissionError"}])
+
+    def test_reparse_root_rejected_without_scan(self):
+        info = SimpleNamespace(st_mode=yourself.stat.S_IFDIR,
+                               st_file_attributes=yourself.stat.FILE_ATTRIBUTE_REPARSE_POINT)
+        with patch.object(Path, "lstat", return_value=info), \
+             patch.object(yourself.os, "scandir", side_effect=AssertionError("scan")):
+            with self.assertRaises(ValueError):
+                yourself.directory_inventory("junction")
+
+    def test_file_root_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            file = Path(tmp) / "file"
+            file.touch()
+            with self.assertRaises(ValueError):
+                yourself.directory_inventory(file)
+
+    def test_symlink_not_followed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "workspace").mkdir()
+            (root / "outside").mkdir()
+            (root / "outside" / "secret").touch()
+            link = root / "workspace" / "link"
+            try:
+                link.symlink_to(root / "outside", target_is_directory=True)
+            except (OSError, NotImplementedError):
+                self.skipTest("symlinks unavailable on this test host")
+            report = yourself.directory_inventory(root / "workspace")
+            self.assertTrue(report["complete"])
+            self.assertEqual(report["entries"], [{"path": "link", "kind": "symlink"}])
+            with self.assertRaises(ValueError):
+                yourself.directory_inventory(link)
+
+    def test_real_python_cold_warm_and_write_suppression(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "inventory_fixture.py").write_text("value = 42\n", encoding="utf-8")
+
+            def run(*flags):
+                result = run_command(Command((sys.executable, "-E", "-S", *flags, "-c",
+                                              "import inventory_fixture; print(inventory_fixture.value)")),
+                                     cwd=root, timeout=20, max_output_bytes=4096)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.strip(), "42")
+                report = yourself.directory_inventory(root)
+                self.assertTrue(report["complete"])
+                return report
+
+            before = yourself.directory_inventory(root)
+            self.assertTrue(before["complete"])
+            suppressed = run("-B")
+            self.assertEqual(before, suppressed)
+            cold = run()
+            pycs = [row for row in cold["entries"] if row["path"].endswith(".pyc")]
+            self.assertEqual(len(pycs), 1)
+            self.assertTrue(pycs[0]["path"].startswith("__pycache__/inventory_fixture."))
+            self.assertGreater(pycs[0]["size"], 0)
+            self.assertEqual(cold, run())
+            # Existing bytecode remains present with -B; absence of writes
+            # does not imply absence of reads or prove a cache hit.
+            self.assertEqual(cold, run("-B"))
+
+
 class ProcessFactsTests(unittest.TestCase):
     def test_current_process_is_read_only(self):
         with patch.object(yourself.os, "kill", side_effect=AssertionError("signal sent")), \
