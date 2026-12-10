@@ -166,10 +166,8 @@ def test_public_vendor_ci_updates_without_repository_writes():
     assert jobs['test']['if'] == "needs.changes.outputs.product_changed == 'true'"
     assert not any('vendor_sync.py promote' in s.get('run', '') for steps in (resolve, test) for s in steps)
     assert not any('vendor_sync.py update' in s.get('run', '') for steps in (resolve, test) for s in steps)
-    baseline = next(i for i,s in enumerate(resolve) if s.get('name') == 'Verify checked-in vendor copies')
-    materialize = next(i for i,s in enumerate(resolve) if s.get('name') == 'Recreate locked vendor files from GitHub')
-    assert baseline < materialize
-    assert resolve[materialize]['run'] == 'python -S .vendor-sync-tools/tools/vendor_sync.py recreate --manifest vendor.lock.json'
+    assert [s['run'] for s in resolve if 'vendor_sync.py' in s.get('run', '')] == [
+        'python -S .vendor-sync-tools/tools/vendor_sync.py recreate --manifest vendor.lock.json']
     assert not any('vendor_sync.py materialize' in s.get('run', '') for s in resolve)
     download = next(i for i,s in enumerate(test) if s.get('uses', '').startswith('actions/download-artifact@'))
     verify = next(i for i,s in enumerate(test) if s.get('name') == 'Verify resolved vendor snapshot')
