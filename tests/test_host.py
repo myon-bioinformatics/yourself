@@ -590,7 +590,7 @@ def test_process_resident_rss_linux(monkeypatch, tmp_path, pid, value):
     (b"VmRSS: 1.5 kB\n", "invalid_counter"),
     (b"VmRSS: 1\n", "invalid_counter"),
     (b"VmRSS: 1 kB\nVmRSS: 2 kB\n", "duplicate_counter"),
-    (b"VmRSS: 1 kB\n" + b"x" * 65536, "status_limit"),
+    pytest.param(b"VmRSS: 1 kB\n" + b"x" * 65536, "status_limit", id="status-limit"),
     (None, "FileNotFoundError"),
 ])
 def test_process_resident_rss_incomplete(monkeypatch, tmp_path, data, reason):
