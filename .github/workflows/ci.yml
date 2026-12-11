@@ -6,6 +6,7 @@ on:
   pull_request:
   schedule:
     - cron: "51 21 * * *"  # 🔁 follow-main
+    - cron: "51 0-20,22-23 * * *"  # 📜 hourly: follow main only when the parent's AGENTS.md template moved
 
 permissions:
   contents: read
@@ -20,7 +21,7 @@ jobs:
     # Compare scoped IPv6 NO_PROXY results on the installed 3.12 and 3.15.
     # The same scheduled check covers final 3.15.3 once available to setup-uv.
     # https://github.com/python/cpython/pull/163091
-    if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'push' || (github.event_name == 'pull_request' && (needs.changes.result != 'success' || needs.changes.outputs.product_changed != 'false' || needs.changes.outputs.workflow_changed != 'false'))) }}
+    if: ${{ !cancelled() && ((github.event_name == 'schedule' || github.event_name == 'push' || (github.event_name == 'pull_request' && (needs.changes.result != 'success' || needs.changes.outputs.product_changed != 'false' || needs.changes.outputs.workflow_changed != 'false')))) && github.event.schedule != '51 0-20,22-23 * * *' }}
     permissions:
       contents: read
     runs-on: ubuntu-26.04
@@ -204,6 +205,7 @@ jobs:
       enforce-rfp: true
 
   runtime:
+    if: github.event.schedule != '51 0-20,22-23 * * *'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     strategy:
@@ -228,6 +230,7 @@ jobs:
         run: python -S -m unittest discover -s tests -p test_core.py -v
 
   tls-release-check:
+    if: github.event.schedule != '51 0-20,22-23 * * *'
     name: TLS diagnosis (Python ${{ matrix.python }})
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -274,5 +277,6 @@ jobs:
     permissions:
       contents: write
     with:
+      agents-check-cron: "51 0-20,22-23 * * *"
       node-version: "26.15.0"
       check: uv run --locked python -m pytest -q
