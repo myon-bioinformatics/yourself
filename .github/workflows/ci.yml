@@ -6,6 +6,7 @@ on:
   pull_request:
   schedule:
     - cron: "51 21 * * *"  # 🔁 follow-main
+    - cron: "51 0-20,22-23 * * *"  # 📜 hourly: follow main only when the parent's AGENTS.md template moved
 
 permissions:
   contents: read
@@ -20,7 +21,7 @@ jobs:
     # Compare scoped IPv6 NO_PROXY results on the installed 3.12 and 3.15.
     # The same scheduled check covers final 3.15.3 once available to setup-uv.
     # https://github.com/python/cpython/pull/163091
-    if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'push' || (github.event_name == 'pull_request' && (needs.changes.result != 'success' || needs.changes.outputs.product_changed != 'false' || needs.changes.outputs.workflow_changed != 'false'))) }}
+    if: ${{ (!cancelled() && (github.event_name == 'schedule' || github.event_name == 'push' || (github.event_name == 'pull_request' && (needs.changes.result != 'success' || needs.changes.outputs.product_changed != 'false' || needs.changes.outputs.workflow_changed != 'false')))) && github.event.schedule != '51 0-20,22-23 * * *' }}
     permissions:
       contents: read
     runs-on: ubuntu-26.04
@@ -37,13 +38,13 @@ jobs:
             {"script":"scripts/python_parity_fixture.py","args":[]}
 
   changes:
-    if: github.event_name != 'schedule'
+    if: ${{ (github.event_name != 'schedule') && github.event.schedule != '51 0-20,22-23 * * *' }}
     permissions:
       contents: read
     uses: myon-bioinformatics/myon-bioinformatics/.github/workflows/reusable-change-detection.yml@main
 
   resolve-vendor:
-    if: needs.changes.outputs.product_changed == 'true'
+    if: ${{ (needs.changes.outputs.product_changed == 'true') && github.event.schedule != '51 0-20,22-23 * * *' }}
     needs: changes
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -85,7 +86,7 @@ jobs:
           retention-days: 14
 
   test:
-    if: needs.changes.outputs.product_changed == 'true'
+    if: ${{ (needs.changes.outputs.product_changed == 'true') && github.event.schedule != '51 0-20,22-23 * * *' }}
     needs: [changes, resolve-vendor]
     name: pytest (${{ matrix.os }}, Python ${{ matrix.python }})
     runs-on: ${{ matrix.os }}
@@ -182,7 +183,7 @@ jobs:
 
   failure-identity:
     needs: [changes, resolve-vendor, test, actionlint]
-    if: ${{ !cancelled() && (needs.changes.outputs.product_changed == 'true' || contains(needs.*.result, 'failure')) }}
+    if: ${{ (!cancelled() && (needs.changes.outputs.product_changed == 'true' || contains(needs.*.result, 'failure'))) && github.event.schedule != '51 0-20,22-23 * * *' }}
     permissions:
       contents: read
       actions: read
@@ -196,7 +197,7 @@ jobs:
 
   actionlint:
     needs: changes
-    if: needs.changes.outputs.workflow_changed == 'true'
+    if: ${{ (needs.changes.outputs.workflow_changed == 'true') && github.event.schedule != '51 0-20,22-23 * * *' }}
     permissions:
       contents: read
     uses: myon-bioinformatics/myon-bioinformatics/.github/workflows/reusable-actionlint.yml@main
@@ -204,6 +205,7 @@ jobs:
       enforce-rfp: true
 
   runtime:
+    if: github.event.schedule != '51 0-20,22-23 * * *'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     strategy:
@@ -228,6 +230,7 @@ jobs:
         run: python -S -m unittest discover -s tests -p test_core.py -v
 
   tls-release-check:
+    if: github.event.schedule != '51 0-20,22-23 * * *'
     name: TLS diagnosis (Python ${{ matrix.python }})
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -255,7 +258,7 @@ jobs:
 
   runtime-log-handoff:
     needs: [changes, runtime, tls-release-check, python-result-parity, follow-main]
-    if: ${{ !cancelled() && contains(needs.*.result, 'failure') }}
+    if: ${{ (!cancelled() && contains(needs.*.result, 'failure')) && (github.event.schedule != '51 0-20,22-23 * * *' || needs.follow-main.outputs.result-commit-sha != '') }}
     permissions:
       contents: read
       actions: read
@@ -274,5 +277,6 @@ jobs:
     permissions:
       contents: write
     with:
+      agents-check-cron: "51 0-20,22-23 * * *"
       node-version: "26.15.0"
       check: uv run --locked python -m pytest -q
