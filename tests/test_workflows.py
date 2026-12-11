@@ -11,6 +11,7 @@ from scripts.yourself_support import load_vendored
 
 fleet = load_vendored("yourself_fleet_check", "vendor/fleet_check.py")
 xprobe = load_vendored("yourself_xprobe", "vendor/xprobe.py")
+parse_xml_element = load_vendored("yourself_xml_structure", "vendor/xml_structure.py").parse_xml_element
 _cli_args = load_vendored("yourself_cli_args", "vendor/cli_args.py")
 build_env = _cli_args.build_env
 pytest_command = _cli_args.pytest_command
@@ -141,6 +142,8 @@ def test_vendor_lock_provenance():
         'vendor/xprobe_pytest.py': ('myon-bioinformatics/xprobe', 'scripts/xprobe_pytest.py'),
         'vendor/xprobe.py': ('myon-bioinformatics/xprobe', 'xprobe.py'),
         'vendor/xprobe-LICENSE': ('myon-bioinformatics/xprobe', 'LICENSE'),
+        'vendor/xml_structure.py': ('myon-bioinformatics/Ironmate', 'ironlib/xml_structure.py'),
+        'vendor/Ironmate-LICENSE': ('myon-bioinformatics/Ironmate', 'LICENSE'),
         'docs/direct-runtime.md': ('myon-bioinformatics/xprobe', 'docs/direct-runtime.md'),
         'vendor/cli_args.py': ('myon-bioinformatics/cli_args', 'cli_args.py'),
         'vendor/cli_args-LICENSE': ('myon-bioinformatics/cli_args', 'LICENSE'),
@@ -269,8 +272,10 @@ def test_skip(): pass''', encoding='utf-8')
             if (tmp_path / name).exists():
                 shutil.copyfile(tmp_path / name, evidence / name)
     if junit:
-        xml = (tmp_path / 'junit.xml').read_text(encoding='utf-8')
-        report = xprobe.cases_from_junit(xml, repository='myon-bioinformatics/yourself',
+        raw = (tmp_path / 'junit.xml').read_bytes()
+        root = parse_xml_element(raw, max_bytes=1_000_000)
+        xml = raw.decode('utf-8')  # Original redaction sentinels only.
+        report = xprobe.cases_from_junit(root, repository='myon-bioinformatics/yourself',
                                        report_id='controlled-child')
         compact = xprobe.corpus_to_json(report['cases'], jsonl=True)
         if evidence is not None:
@@ -390,3 +395,59 @@ print(json.dumps(observations, sort_keys=True))
     ]
     assert observations[0] == expected
     assert source.read_bytes() == original
+
+@pytest.mark.parametrize("raw", [
+    b"<testsuite>",
+    b"<!DOCTYPE testsuite><testsuite/>",
+    b"<testsuite>\xff</testsuite>",
+    b"<testsuite>" + b" " * 1_000_000 + b"</testsuite>",
+])
+def test_junit_xml_rejects_invalid_or_oversized_input(raw):
+    with pytest.raises(ValueError):
+        parse_xml_element(raw, max_bytes=1_000_000)
+
+
+def test_junit_providers_survive_relocation():
+    sources = {
+        "vendor/xprobe.py": "moved folder/renamed_probe.py",
+        "vendor/xml_structure.py": "moved folder/renamed_xml.py",
+    }
+    originals = {path: (ROOT / path).read_bytes() for path in sources}
+    script = """
+import json, runpy, sys
+probe = runpy.run_path(sys.argv[1])
+parse = runpy.run_path(sys.argv[2])["parse_xml_element"]
+raw = b'<testsuite><testcase classname="sample" name="broken"><failure/></testcase></testsuite>'
+root = parse(raw, max_bytes=1_000_000)
+report = probe["cases_from_junit"](root)
+assert not report["truncated"]
+try:
+    probe["cases_from_junit"](raw.decode("utf-8"))
+except (ValueError, TypeError):
+    pass
+else:
+    raise AssertionError("retired text input accepted")
+print(json.dumps([(c["value"]["class"], c["value"]["test"], c["value"]["kind"])
+                  for c in report["cases"]]))
+"""
+    observed = []
+
+    def observe(workspace, placements):
+        cwd = workspace / "isolated-cwd"
+        cwd.mkdir()
+        env = {name: os.environ[name] for name in ("SYSTEMROOT", "WINDIR")
+               if name in os.environ}
+        env.update({name: str(cwd) for name in ("TMP", "TEMP", "TMPDIR")})
+        result = _cli_args.run_command_bytes(
+            _cli_args.Command((sys.executable, "-I", "-S", "-B", "-c", script,
+                               *(str(placements[path]) for path in sources))),
+            cwd=cwd, env=env, timeout=20, max_output_bytes=16384)
+        assert result.returncode == 0 and result.stderr == b"", result.stderr
+        observed.append(json.loads(result.stdout))
+        return result.stdout
+
+    receipt = xprobe.relocation_probe(ROOT, sources, observe=observe)
+    assert receipt["status"] == "pass" and receipt["candidate_attempted"], receipt
+    assert receipt["mutation_plan"]["relative_paths_changed"] == 2
+    assert observed == [[["sample", "broken", "failure"]]] * 2
+    assert all((ROOT / path).read_bytes() == original for path, original in originals.items())
