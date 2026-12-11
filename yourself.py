@@ -13,7 +13,7 @@ __version__ = "0.6.0"
 __all__ = ["collect", "directory_summary", "directory_inventory", "to_json", "to_markdown", "to_text",
            "command_inventory", "workspace_facts", "listener_ports", "diagnose",
            "network_facts", "container_facts", "probe", "probe_all", "hosts_facts", "no_proxy_covers",
-           "resource_facts", "session_facts", "process_facts", "process_peak_rss", "runner_fingerprint", "runner_fingerprint_summary",
+           "resource_facts", "session_facts", "process_facts", "process_peak_rss", "process_resident_rss", "runner_fingerprint", "runner_fingerprint_summary",
            "reach", "runtime_facts", "python_packages",
            "main"]
 
@@ -792,6 +792,40 @@ def process_peak_rss(*, scope="self"):
         return {**facts, "reason": "invalid_counter"}
     return {**facts, "measured": True,
             "peak_rss_bytes": rss * (1024 if sys.platform == "linux" else 1)}
+
+
+def process_resident_rss(pid=None, *, proc_root="/proc"):
+    """Observe Linux/WSL VmRSS in bytes from one bounded proc status read.
+
+    None selects this process; an explicit positive PID is a transient handle,
+    not stable identity. The caller chooses a trusted proc root. No command,
+    process signaling or project-file discovery. Current RSS is a kernel
+    estimate, not peak RSS, PSS, or a simultaneous process-tree measurement.
+    Non-Linux platforms and failed/incomplete observations remain unmeasured.
+    """
+    if pid is not None and (type(pid) is not int or not 1 <= pid <= 2**31 - 1):
+        raise ValueError("pid must be a positive signed 32-bit integer or None")
+    facts = {"pid": pid, "measured": False, "resident_rss_bytes": None,
+             "reason": None}
+    if sys.platform != "linux":
+        return {**facts, "reason": "unsupported_platform"}
+    path = Path(proc_root) / ("self" if pid is None else str(pid)) / "status"
+    try:
+        with path.open("rb") as stream:
+            data = stream.read(65537)
+    except OSError as error:
+        return {**facts, "reason": type(error).__name__}
+    if len(data) > 65536:
+        return {**facts, "reason": "status_limit"}
+    rows = [line for line in data.splitlines() if line.startswith(b"VmRSS:")]
+    if not rows:
+        return {**facts, "reason": "counter_missing"}
+    if len(rows) != 1:
+        return {**facts, "reason": "duplicate_counter"}
+    match = re.fullmatch(rb"VmRSS:[ \t]+([0-9]{1,20})[ \t]+kB[ \t]*", rows[0])
+    if match is None:
+        return {**facts, "reason": "invalid_counter"}
+    return {**facts, "measured": True, "resident_rss_bytes": int(match[1]) * 1024}
 
 
 def _read_soft(path):

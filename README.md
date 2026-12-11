@@ -34,6 +34,7 @@ The standard-library runtime supports Python 3.12+. CI uses Python 3.15 for the 
 | `collect(...)` | OS and Python runtime observations; optional host name and immediate directory summary. |
 | `process_facts(pid=None)` | Read-only PID, current-process PPID, and POSIX PGID/SID observations with independent error/unsupported records. |
 | `process_peak_rss(scope="self")` | OS-reported peak RSS in bytes for the current process or waited children; Linux/WSL and macOS units normalized, unsupported platforms (including Windows) or failed reads explicitly unmeasured. Not current RSS, Python allocation peak, or aggregate concurrent memory. |
+| `process_resident_rss(pid=None, proc_root="/proc")` | Bounded read of Linux/WSL VmRSS for self or an explicit PID; returns bytes or an explicit unmeasured reason. Other OSes are unsupported by this proc reader. Current RSS is a kernel estimate, not a peak or an aggregate; PID identity can change. |
 | `directory_summary(path, sample_size=10)` | Immediate file/directory/symlink/other counts, sorted bounded name sample and entry errors. |
 | `directory_inventory(path, max_entries=4096, max_depth=12)` | Explicit bounded recursive inventory of relative paths, kinds, regular-file sizes and mtime_ns, including ignored files; incomplete scans retain errors and limits. |
 | `to_json(facts)` | Sorted Unicode JSON, rejecting non-finite numbers. |
