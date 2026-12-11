@@ -45,7 +45,7 @@ def test_runtime_floor_is_python312_on_every_runner_os():
 
 def test_consolidated_runtime_schedule_and_tls_evidence_are_preserved():
     workflow = _workflow('ci.yml')
-    assert workflow['on']['schedule'] == [{'cron': '51 21 * * *'}]
+    assert workflow['on']['schedule'] == [{'cron': '51 21 * * *'}, {'cron': '51 0-20,22-23 * * *'}]
     jobs = workflow['jobs']
     assert jobs['changes']['if'] == "github.event_name != 'schedule'"
     assert jobs['follow-main']['if'] == "github.event_name == 'schedule'"
@@ -99,7 +99,7 @@ def test_ci_matrix_reports_and_documentation_stay_aligned():
 
     parity_job = workflow['jobs']['python-result-parity']
     assert parity_job['needs'] == 'changes'
-    assert parity_job['if'] == "${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'push' || (github.event_name == 'pull_request' && (needs.changes.result != 'success' || needs.changes.outputs.product_changed != 'false' || needs.changes.outputs.workflow_changed != 'false'))) }}"
+    assert parity_job['if'] == "${{ !cancelled() && ((github.event_name == 'schedule' || github.event_name == 'push' || (github.event_name == 'pull_request' && (needs.changes.result != 'success' || needs.changes.outputs.product_changed != 'false' || needs.changes.outputs.workflow_changed != 'false')))) && github.event.schedule != '51 0-20,22-23 * * *' }}"
     parity = parity_job['steps'][-1]
     assert parity['uses'] == 'myon-bioinformatics/myon-bioinformatics/.github/actions/compare-python-results@main'
     assert parity['with']['candidate-versions'].split() == ['3.12']
