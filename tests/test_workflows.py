@@ -401,7 +401,7 @@ print(json.dumps(observations, sort_keys=True))
     b"<!DOCTYPE testsuite><testsuite/>",
     b"<testsuite>\xff</testsuite>",
     b"<testsuite>" + b" " * 1_000_000 + b"</testsuite>",
-])
+], ids=["malformed", "doctype", "invalid-utf8", "over-byte-limit"])
 def test_junit_xml_rejects_invalid_or_oversized_input(raw):
     with pytest.raises(ValueError):
         parse_xml_element(raw, max_bytes=1_000_000)
