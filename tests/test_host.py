@@ -616,3 +616,70 @@ def test_process_resident_rss_unsupported(monkeypatch, tmp_path, platform):
 def test_process_resident_rss_invalid_pid(pid):
     with pytest.raises(ValueError, match="pid"):
         yourself.process_resident_rss(pid)
+
+@pytest.mark.parametrize("platform,scale", [("linux", 1024), ("darwin", 1), ("freebsd", None)])
+@pytest.mark.parametrize("scope,selector", [("self", 0), ("waited_children", -1)])
+def test_process_usage_reads_cpu_and_peak_once(monkeypatch, platform, scale, scope, selector):
+    import sys
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    getrusage = Mock(return_value=SimpleNamespace(ru_utime=0.25, ru_stime=0.5, ru_maxrss=123))
+    monkeypatch.setitem(sys.modules, "resource", SimpleNamespace(
+        RUSAGE_SELF=0, RUSAGE_CHILDREN=-1, getrusage=getrusage))
+    monkeypatch.setattr(yourself.sys, "platform", platform)
+    result = yourself.process_usage(scope=scope)
+    assert result["scope"] == scope
+    assert result["cpu"] == {"measured": True, "cpu_seconds": 0.75, "reason": None}
+    assert result["peak_rss"] == {
+        "measured": scale is not None,
+        "peak_rss_bytes": None if scale is None else 123 * scale,
+        "reason": "unsupported_platform" if scale is None else None}
+    getrusage.assert_called_once_with(selector)
+
+
+@pytest.mark.parametrize("counter", [-1, float("nan"), float("inf"), True, None, "1", 10**400])
+def test_process_usage_bad_cpu_does_not_erase_peak(monkeypatch, counter):
+    import sys
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    getrusage = Mock(return_value=SimpleNamespace(ru_utime=counter, ru_stime=0, ru_maxrss=0))
+    monkeypatch.setitem(sys.modules, "resource", SimpleNamespace(RUSAGE_SELF=0, getrusage=getrusage))
+    monkeypatch.setattr(yourself.sys, "platform", "linux")
+    result = yourself.process_usage()
+    assert result["cpu"] == {"measured": False, "cpu_seconds": None, "reason": "invalid_counter"}
+    assert result["peak_rss"] == {"measured": True, "peak_rss_bytes": 0, "reason": None}
+    getrusage.assert_called_once_with(0)
+
+
+def test_process_usage_bad_rss_does_not_erase_zero_cpu(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    monkeypatch.setitem(sys.modules, "resource", SimpleNamespace(
+        RUSAGE_SELF=0, getrusage=lambda _: SimpleNamespace(ru_utime=0, ru_stime=0, ru_maxrss=-1)))
+    monkeypatch.setattr(yourself.sys, "platform", "linux")
+    result = yourself.process_usage()
+    assert result["cpu"] == {"measured": True, "cpu_seconds": 0.0, "reason": None}
+    assert result["peak_rss"] == {"measured": False, "peak_rss_bytes": None, "reason": "invalid_counter"}
+
+
+def test_process_usage_unavailable_and_invalid_scope(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    monkeypatch.setattr(yourself.sys, "platform", "linux")
+    getrusage = Mock(side_effect=PermissionError("fixture"))
+    monkeypatch.setitem(sys.modules, "resource", SimpleNamespace(RUSAGE_SELF=0, getrusage=getrusage))
+    result = yourself.process_usage()
+    assert result["cpu"]["reason"] == result["peak_rss"]["reason"] == "PermissionError"
+    getrusage.assert_called_once_with(0)
+    monkeypatch.setattr(yourself.sys, "platform", "win32")
+    monkeypatch.setitem(sys.modules, "resource", None)
+    result = yourself.process_usage()
+    assert result["cpu"] == {"measured": False, "cpu_seconds": None, "reason": "unsupported_resource_module"}
+    assert result["peak_rss"] == {"measured": False, "peak_rss_bytes": None, "reason": "unsupported_platform"}
+    with pytest.raises(ValueError, match="scope"):
+        yourself.process_usage(scope="tree_total")

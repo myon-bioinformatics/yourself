@@ -13,7 +13,7 @@ __version__ = "0.6.0"
 __all__ = ["collect", "directory_summary", "directory_inventory", "to_json", "to_markdown", "to_text",
            "command_inventory", "workspace_facts", "listener_ports", "diagnose",
            "network_facts", "container_facts", "probe", "probe_all", "hosts_facts", "no_proxy_covers",
-           "resource_facts", "session_facts", "process_facts", "process_peak_rss", "process_resident_rss", "runner_fingerprint", "runner_fingerprint_summary",
+           "resource_facts", "session_facts", "process_facts", "process_usage", "process_peak_rss", "process_resident_rss", "runner_fingerprint", "runner_fingerprint_summary",
            "reach", "runtime_facts", "python_packages",
            "main"]
 
@@ -764,34 +764,76 @@ def process_facts(pid=None):
     return facts
 
 
-def process_peak_rss(*, scope="self"):
-    """Read the OS peak-RSS counter in bytes, without launching a process.
+def process_usage(*, scope="self"):
+    """Observe CPU seconds and peak RSS from one OS getrusage snapshot.
 
-    Linux reports KiB, macOS reports bytes. WSL uses the Linux counter.
-    The waited_children scope is the OS RUSAGE_CHILDREN observation, not a
-    concurrent process-tree sum or an isolated invocation measurement.
-    A lifetime high-water mark is not current RSS or Python allocation size.
-    Unsupported or failed observations have no numeric value.
+    Self and waited_children are cumulative OS counters, not elapsed time,
+    a concurrent tree sum, or an isolated invocation. Linux/WSL RSS uses
+    KiB, macOS bytes; other RSS units stay unmeasured. CPU and RSS fail
+    independently when a field is absent or malformed. No commands or
+    environment reads are performed.
     """
     if scope not in ("self", "waited_children"):
         raise ValueError("scope must be self or waited_children")
-    facts = {"scope": scope, "measured": False, "peak_rss_bytes": None,
-             "reason": None}
+    cpu = {"measured": False, "cpu_seconds": None, "reason": None}
+    rss = {"measured": False, "peak_rss_bytes": None, "reason": None}
+    result = {"scope": scope, "cpu": cpu, "peak_rss": rss}
     if sys.platform not in ("linux", "darwin"):
-        return {**facts, "reason": "unsupported_platform"}
+        rss["reason"] = "unsupported_platform"
     try:
         import resource
     except ImportError:
-        return {**facts, "reason": "unsupported_resource_module"}
+        cpu["reason"] = "unsupported_resource_module"
+        rss["reason"] = rss["reason"] or cpu["reason"]
+        return result
     try:
         who = resource.RUSAGE_SELF if scope == "self" else resource.RUSAGE_CHILDREN
-        rss = resource.getrusage(who).ru_maxrss
+        usage = resource.getrusage(who)
     except (OSError, ValueError, AttributeError) as error:
-        return {**facts, "reason": type(error).__name__}
-    if type(rss) is not int or rss < 0:
-        return {**facts, "reason": "invalid_counter"}
-    return {**facts, "measured": True,
-            "peak_rss_bytes": rss * (1024 if sys.platform == "linux" else 1)}
+        cpu["reason"] = type(error).__name__
+        rss["reason"] = rss["reason"] or cpu["reason"]
+        return result
+
+    import math
+    try:
+        parts = (usage.ru_utime, usage.ru_stime)
+        if not all(type(x) in (int, float) and math.isfinite(x) and x >= 0 for x in parts):
+            cpu["reason"] = "invalid_counter"
+        else:
+            seconds = float(sum(parts))
+            if math.isfinite(seconds):
+                cpu.update(measured=True, cpu_seconds=seconds)
+            else:
+                cpu["reason"] = "invalid_counter"
+    except AttributeError:
+        cpu["reason"] = "AttributeError"
+    except OverflowError:
+        cpu["reason"] = "invalid_counter"
+    if rss["reason"] is None:
+        try:
+            counter = usage.ru_maxrss
+        except AttributeError:
+            rss["reason"] = "AttributeError"
+        else:
+            if type(counter) is not int or counter < 0:
+                rss["reason"] = "invalid_counter"
+            else:
+                rss.update(measured=True, peak_rss_bytes=counter * (1024 if sys.platform == "linux" else 1))
+    return result
+
+
+def process_peak_rss(*, scope="self"):
+    """OS lifetime peak RSS in bytes; not current RSS or a process-tree sum.
+
+    The peak-only projection retains the explicit unsupported-platform
+    contract without attempting an OS read on unknown RSS units.
+    """
+    if scope not in ("self", "waited_children"):
+        raise ValueError("scope must be self or waited_children")
+    if sys.platform not in ("linux", "darwin"):
+        return {"scope": scope, "measured": False, "peak_rss_bytes": None,
+                "reason": "unsupported_platform"}
+    return {"scope": scope, **process_usage(scope=scope)["peak_rss"]}
 
 
 def process_resident_rss(pid=None, *, proc_root="/proc"):
