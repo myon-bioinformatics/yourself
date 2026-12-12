@@ -22,8 +22,10 @@ def main():
     from types import SimpleNamespace
     from unittest.mock import patch
     rss = {}
+    usage = {}
     resource = SimpleNamespace(RUSAGE_SELF=0, RUSAGE_CHILDREN=-1,
-                               getrusage=lambda who: SimpleNamespace(ru_maxrss=123 if who == 0 else 456))
+                               getrusage=lambda who: SimpleNamespace(ru_maxrss=123 if who == 0 else 456,
+                                                                    ru_utime=0.25, ru_stime=0.5))
     with patch.dict(sys.modules, {"resource": resource}):
         for platform, scale in (("linux", 1024), ("darwin", 1), ("win32", None)):
             with patch.object(sys, "platform", platform):
@@ -32,6 +34,11 @@ def main():
                     assert record["measured"] is (scale is not None)
                     assert record["peak_rss_bytes"] == (None if scale is None else expected * scale)
                     rss[platform + "/" + scope] = record
+                    if scale is not None:
+                        combined = yourself.process_usage(scope=scope)
+                        assert combined["cpu"]["cpu_seconds"] == 0.75
+                        assert combined["peak_rss"]["peak_rss_bytes"] == expected * scale
+                        usage[platform + "/" + scope] = combined
     from tempfile import TemporaryDirectory
     with TemporaryDirectory() as directory:
         root = Path(directory)
@@ -47,6 +54,7 @@ def main():
     output = {
         "process_resident_rss": resident,
         "process_peak_rss": rss,
+        "process_usage": usage,
         "no_proxy": {value: yourself.no_proxy_covers(value) for value in values},
         "report_json": yourself.to_json(facts),
         "report_markdown": yourself.to_markdown(facts),
