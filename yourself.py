@@ -13,7 +13,7 @@ __version__ = "0.6.0"
 __all__ = ["collect", "directory_summary", "directory_inventory", "to_json", "to_markdown", "to_text",
            "command_inventory", "workspace_facts", "listener_ports", "diagnose",
            "network_facts", "container_facts", "probe", "probe_all", "hosts_facts", "no_proxy_covers",
-           "resource_facts", "session_facts", "process_facts", "process_usage", "process_peak_rss", "process_resident_rss", "runner_fingerprint", "runner_fingerprint_summary",
+           "resource_facts", "session_facts", "process_facts", "process_usage", "process_peak_rss", "process_resident_rss", "process_rss_snapshot", "runner_fingerprint", "runner_fingerprint_summary",
            "reach", "runtime_facts", "python_packages",
            "main"]
 
@@ -868,6 +868,84 @@ def process_resident_rss(pid=None, *, proc_root="/proc"):
     if match is None:
         return {**facts, "reason": "invalid_counter"}
     return {**facts, "measured": True, "resident_rss_bytes": int(match[1]) * 1024}
+
+
+def process_rss_snapshot(*, proc_root="/proc", max_entries=32768):
+    """One bounded Linux/WSL scan of visible PID, PPID and current RSS.
+
+    Each numeric PID's stat file is read once; process names are neither
+    returned nor included in errors. The caller chooses a trusted proc root.
+    Rows are sequential observations, not an atomic snapshot or a process
+    identity guarantee. Even a complete scan cannot establish that hidden
+    processes are absent. RSS includes shared pages; summing or selecting
+    trees, repeated sampling and interval/peak calculation belong to callers.
+    """
+    if type(max_entries) is not int or max_entries <= 0:
+        raise ValueError("max_entries must be a positive integer")
+    result = {"complete": False, "visited": 0, "rows": [], "errors": {},
+              "reason": None}
+    if sys.platform != "linux":
+        result["reason"] = "unsupported_platform"
+        return result
+    try:
+        page_size = os.sysconf("SC_PAGE_SIZE")
+    except (AttributeError, OSError, ValueError) as error:
+        result["reason"] = type(error).__name__
+        return result
+    if type(page_size) is not int or page_size <= 0:
+        result["reason"] = "invalid_page_size"
+        return result
+
+    def record_error(reason):
+        errors = result["errors"]
+        errors[reason] = errors.get(reason, 0) + 1
+
+    root = Path(proc_root)
+    try:
+        with os.scandir(root) as entries:
+            for entry in entries:
+                if result["visited"] == max_entries:
+                    result["reason"] = "max_entries"
+                    break
+                result["visited"] += 1
+                if re.fullmatch(r"[1-9][0-9]{0,9}", entry.name) is None:
+                    continue
+                pid = int(entry.name)
+                if pid > 2**31 - 1:
+                    record_error("invalid_pid")
+                    continue
+                try:
+                    with (root / entry.name / "stat").open("rb") as stream:
+                        data = stream.read(65537)
+                except OSError as error:
+                    record_error(type(error).__name__)
+                    continue
+                if len(data) > 65536:
+                    record_error("stat_limit")
+                    continue
+                # comm can itself contain spaces, ')' or newlines. Parse only
+                # the PID prefix and numeric fields after its last ')'.
+                prefix, sep, tail = data.rpartition(b")")
+                fields = tail.split()
+                if (not sep or not prefix.startswith(str(pid).encode() + b" (")
+                        or not tail.startswith(b" ") or len(fields) < 22
+                        or re.fullmatch(rb"[0-9]{1,10}", fields[1]) is None
+                        or re.fullmatch(rb"[0-9]{1,20}", fields[21]) is None):
+                    record_error("invalid_stat")
+                    continue
+                ppid = int(fields[1])
+                if ppid > 2**31 - 1:
+                    record_error("invalid_stat")
+                    continue
+                result["rows"].append({"pid": pid, "ppid": ppid,
+                                       "resident_rss_bytes": int(fields[21]) * page_size})
+    except OSError as error:
+        result["reason"] = type(error).__name__
+    result["rows"].sort(key=lambda row: row["pid"])
+    if result["reason"] is None and result["errors"]:
+        result["reason"] = "partial"
+    result["complete"] = result["reason"] is None
+    return result
 
 
 def _read_soft(path):

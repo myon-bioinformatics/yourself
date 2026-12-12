@@ -683,3 +683,108 @@ def test_process_usage_unavailable_and_invalid_scope(monkeypatch):
     assert result["peak_rss"] == {"measured": False, "peak_rss_bytes": None, "reason": "unsupported_platform"}
     with pytest.raises(ValueError, match="scope"):
         yourself.process_usage(scope="tree_total")
+
+def _stat_fixture(pid, ppid, rss, name=b"private ) worker\nname"):
+    # stat fields 3..24: state, PPID, fields 5..23, RSS pages.
+    return str(pid).encode() + b" (" + name + b") S " + str(ppid).encode() + (
+        b" 0" * 19) + b" " + str(rss).encode() + b"\n"
+
+
+def test_process_rss_snapshot_one_read_per_pid(monkeypatch, tmp_path):
+    from unittest.mock import Mock
+
+    monkeypatch.setattr(yourself.sys, "platform", "linux")
+    page_size = Mock(return_value=4096)
+    monkeypatch.setattr(yourself.os, "sysconf", page_size, raising=False)
+    for pid, parent, rss in ((22, 11, 3), (11, 0, 0)):
+        path = tmp_path / str(pid)
+        path.mkdir()
+        (path / "stat").write_bytes(_stat_fixture(pid, parent, rss))
+    (tmp_path / "meminfo").write_text("not requested")
+    opened = []
+    real_open = Path.open
+
+    def track_open(path, *args, **kwargs):
+        opened.append(path.relative_to(tmp_path).as_posix())
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", track_open)
+    result = yourself.process_rss_snapshot(proc_root=tmp_path)
+    assert result == {"complete": True, "visited": 3, "errors": {}, "reason": None,
+                      "rows": [{"pid": 11, "ppid": 0, "resident_rss_bytes": 0},
+                               {"pid": 22, "ppid": 11, "resident_rss_bytes": 12288}]}
+    assert sorted(opened) == ["11/stat", "22/stat"]
+    page_size.assert_called_once_with("SC_PAGE_SIZE")
+    assert "private" not in json.dumps(result)
+
+
+@pytest.mark.parametrize("data,reason", [
+    (_stat_fixture(2, 0, 5), "invalid_stat"),  # PID changed
+    (_stat_fixture(1, -1, 5), "invalid_stat"),
+    (_stat_fixture(1, 0, -1), "invalid_stat"),
+    (b"1 (worker) S 0", "invalid_stat"),
+    pytest.param(b"x" * 65537, "stat_limit", id="stat-limit"),
+    (None, "FileNotFoundError"),
+])
+def test_process_rss_snapshot_incomplete(monkeypatch, tmp_path, data, reason):
+    monkeypatch.setattr(yourself.sys, "platform", "linux")
+    monkeypatch.setattr(yourself.os, "sysconf", lambda _: 4096, raising=False)
+    (tmp_path / "1").mkdir()
+    if data is not None:
+        (tmp_path / "1" / "stat").write_bytes(data)
+    (tmp_path / "2").mkdir()
+    (tmp_path / "2" / "stat").write_bytes(_stat_fixture(2, 0, 0))
+    result = yourself.process_rss_snapshot(proc_root=tmp_path)
+    assert not result["complete"] and result["reason"] == "partial"
+    assert result["errors"] == {reason: 1}
+    assert result["rows"] == [{"pid": 2, "ppid": 0, "resident_rss_bytes": 0}]
+
+
+def test_process_rss_snapshot_permission_and_limit(monkeypatch, tmp_path):
+    from unittest.mock import Mock
+
+    monkeypatch.setattr(yourself.sys, "platform", "linux")
+    monkeypatch.setattr(yourself.os, "sysconf", lambda _: 4096, raising=False)
+    for pid in (1, 2):
+        (tmp_path / str(pid)).mkdir()
+        (tmp_path / str(pid) / "stat").write_bytes(_stat_fixture(pid, 0, 1))
+    bounded = yourself.process_rss_snapshot(proc_root=tmp_path, max_entries=1)
+    assert not bounded["complete"] and bounded["reason"] == "max_entries"
+    assert bounded["visited"] == 1 and len(bounded["rows"]) == 1
+    monkeypatch.setattr(Path, "open", Mock(side_effect=PermissionError("private path")))
+    result = yourself.process_rss_snapshot(proc_root=tmp_path)
+    assert result["errors"] == {"PermissionError": 2}
+    assert result["rows"] == [] and not result["complete"]
+    assert "private" not in json.dumps(result)
+    monkeypatch.setattr(yourself.os, "scandir", Mock(side_effect=PermissionError("private root")))
+    result = yourself.process_rss_snapshot(proc_root=tmp_path)
+    assert result["reason"] == "PermissionError" and not result["complete"]
+
+
+@pytest.mark.parametrize("platform", ["darwin", "win32"])
+def test_process_rss_snapshot_unsupported_no_io(monkeypatch, platform):
+    from unittest.mock import Mock
+
+    monkeypatch.setattr(yourself.sys, "platform", platform)
+    scan = Mock(side_effect=AssertionError("unexpected scan"))
+    monkeypatch.setattr(yourself.os, "scandir", scan)
+    result = yourself.process_rss_snapshot()
+    assert result["reason"] == "unsupported_platform" and not result["complete"]
+    assert result["rows"] == []
+    scan.assert_not_called()
+
+
+@pytest.mark.parametrize("limit", [0, -1, True, 1.5])
+def test_process_rss_snapshot_invalid_limit(limit):
+    with pytest.raises(ValueError, match="max_entries"):
+        yourself.process_rss_snapshot(max_entries=limit)
+
+
+def test_process_rss_snapshot_missing_root_and_invalid_page_size(monkeypatch, tmp_path):
+    monkeypatch.setattr(yourself.sys, "platform", "linux")
+    monkeypatch.setattr(yourself.os, "sysconf", lambda _: 4096, raising=False)
+    result = yourself.process_rss_snapshot(proc_root=tmp_path / "missing")
+    assert result["reason"] == "FileNotFoundError" and not result["complete"]
+    monkeypatch.setattr(yourself.os, "sysconf", lambda _: 0)
+    result = yourself.process_rss_snapshot(proc_root=tmp_path)
+    assert result["reason"] == "invalid_page_size" and not result["complete"]
