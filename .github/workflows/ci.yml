@@ -193,6 +193,7 @@ jobs:
       commit-sha: ${{ github.event.pull_request.head.sha || github.sha }}
       expected-reports: '["test-report-ubuntu-latest-py3.15/junit.xml","test-report-windows-latest-py3.15/junit.xml","test-report-macos-latest-py3.15/junit.xml"]'
       artifact-pattern: "test-report-*"
+      transport-artifacts: ${{ needs.test.result != 'skipped' && '["runner-fingerprint-ubuntu-py3.15/runner-fingerprint.json"]' || '[]' }}
       output-artifact: "failure-identity"
 
   actionlint:
