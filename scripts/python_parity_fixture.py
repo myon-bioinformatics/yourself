@@ -51,7 +51,18 @@ def main():
                 assert result["measured"] is (platform == "linux")
                 assert result["resident_rss_bytes"] == (123 * 1024 if platform == "linux" else None)
                 resident[platform] = result
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        (root / "123").mkdir()
+        (root / "123" / "stat").write_bytes(
+            b"123 (fixture ) name) S 0" + b" 0" * 19 + b" 3\n")
+        with patch.object(sys, "platform", "linux"), \
+             patch.object(yourself.os, "sysconf", return_value=4096, create=True):
+            snapshot = yourself.process_rss_snapshot(proc_root=root)
+            assert snapshot["rows"] == [{"pid": 123, "ppid": 0, "resident_rss_bytes": 12288}]
+            assert snapshot["complete"]
     output = {
+        "process_rss_snapshot": snapshot,
         "process_resident_rss": resident,
         "process_peak_rss": rss,
         "process_usage": usage,
