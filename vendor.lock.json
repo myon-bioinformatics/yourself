@@ -4,7 +4,7 @@
     {
       "repository": "myon-bioinformatics/xprobe",
       "ref": "main",
-      "commit": "2c69acb7a65141e92b45c0b2b462bc2b011d317d",
+      "commit": "e9296621cf73a4eae6ba6fd84c4152404fd0b910",
       "source": "scripts/xprobe_pytest.py",
       "destination": "vendor/xprobe_pytest.py",
       "blob_sha": "35f625264f78f4fce3a2c74b9db240774785cc90",
@@ -13,7 +13,7 @@
     {
       "repository": "myon-bioinformatics/xprobe",
       "ref": "main",
-      "commit": "2c69acb7a65141e92b45c0b2b462bc2b011d317d",
+      "commit": "e9296621cf73a4eae6ba6fd84c4152404fd0b910",
       "source": "LICENSE",
       "destination": "vendor/xprobe-LICENSE",
       "blob_sha": "4ec4989b801bf1a3df6184d21f79e6e7ed5931f6",
@@ -21,8 +21,8 @@
     },
     {
       "repository": "myon-bioinformatics/xprobe",
-      "ref": "48d62fcb7c70ecd65c1969a68b47ed1e9b5895ee",
-      "commit": "48d62fcb7c70ecd65c1969a68b47ed1e9b5895ee",
+      "ref": "main",
+      "commit": "e9296621cf73a4eae6ba6fd84c4152404fd0b910",
       "source": "xprobe.py",
       "destination": "vendor/xprobe.py",
       "blob_sha": "2fba6ad7c52d1eb212656c8c853fb82da62fdb43",
@@ -76,11 +76,11 @@
     {
       "repository": "myon-bioinformatics/xprobe",
       "ref": "main",
-      "commit": "2c69acb7a65141e92b45c0b2b462bc2b011d317d",
+      "commit": "e9296621cf73a4eae6ba6fd84c4152404fd0b910",
       "source": "docs/direct-runtime.md",
       "destination": "docs/direct-runtime.md",
-      "blob_sha": "f597b5df02003b6cbac4916ffb05cb14470f3476",
-      "sha256": "6899afe031250f21c777b0eb0046515f653f6549dff64d521b1b6fe79bb0f438"
+      "blob_sha": "cb7edaaa57794247766e7dda4d0cac8a56303dbd",
+      "sha256": "0474c4db091721120a911b398bb005dc93052da0a275636ee77cc63d5424467c"
     },
     {
       "repository": "myon-bioinformatics/myon-bioinformatics",
@@ -93,7 +93,7 @@
     },
     {
       "repository": "myon-bioinformatics/Ironmate",
-      "ref": "9972d112e0dcc6582bdbbaeaeb76531410ac1f2c",
+      "ref": "main",
       "commit": "9972d112e0dcc6582bdbbaeaeb76531410ac1f2c",
       "source": "ironlib/xml_structure.py",
       "destination": "vendor/xml_structure.py",
@@ -102,7 +102,7 @@
     },
     {
       "repository": "myon-bioinformatics/Ironmate",
-      "ref": "9972d112e0dcc6582bdbbaeaeb76531410ac1f2c",
+      "ref": "main",
       "commit": "9972d112e0dcc6582bdbbaeaeb76531410ac1f2c",
       "source": "LICENSE",
       "destination": "vendor/Ironmate-LICENSE",
