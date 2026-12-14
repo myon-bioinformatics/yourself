@@ -61,7 +61,16 @@ def main():
             snapshot = yourself.process_rss_snapshot(proc_root=root)
             assert snapshot["rows"] == [{"pid": 123, "ppid": 0, "resident_rss_bytes": 12288}]
             assert snapshot["complete"]
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        (root / "memory.current").write_bytes(b"0\n")
+        (root / "cpu.max").write_bytes(b"max 100000\n")
+        cgroup = yourself.cgroup_v2_facts(root, fields=("memory.current", "cpu.max", "memory.peak"))
+        assert cgroup["memory.current"] == {"ok": True, "value": 0}
+        assert cgroup["cpu.max"]["value"] == {"quota_usec": None, "period_usec": 100000}
+        assert cgroup["memory.peak"] == {"ok": False, "reason": "FileNotFoundError"}
     output = {
+        "cgroup_v2": cgroup,
         "process_rss_snapshot": snapshot,
         "process_resident_rss": resident,
         "process_peak_rss": rss,
