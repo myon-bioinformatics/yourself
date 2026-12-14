@@ -788,3 +788,84 @@ def test_process_rss_snapshot_missing_root_and_invalid_page_size(monkeypatch, tm
     monkeypatch.setattr(yourself.os, "sysconf", lambda _: 0)
     result = yourself.process_rss_snapshot(proc_root=tmp_path)
     assert result["reason"] == "invalid_page_size" and not result["complete"]
+
+def test_cgroup_v2_explicit_scope_and_selective_reads(tmp_path, monkeypatch):
+    data = {"cpu.stat": "usage_usec 0\nnr_throttled 2\nthrottled_usec 30",
+            "cpu.max": "max 100000", "memory.current": "0",
+            "memory.peak": "9999", "memory.max": "max",
+            "memory.events": "oom 0\noom_kill 0"}
+    for name, value in data.items():
+        (tmp_path / name).write_text(value, encoding="ascii")
+    original = Path.open
+    reads = []
+
+    def observed(path, *args, **kwargs):
+        reads.append(path.name)
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", observed)
+    for os_name in ("linux", "darwin", "win32"):
+        monkeypatch.setattr(yourself.sys, "platform", os_name)
+        reads.clear()
+        result = yourself.cgroup_v2_facts(tmp_path, fields=("memory.current", "memory.current"))
+        assert reads == ["memory.current"]
+        assert result == {"memory.current": {"ok": True, "value": 0}}
+        reads.clear()
+        result = yourself.cgroup_v2_facts(tmp_path)
+        assert reads == list(data)
+        assert result["cpu.max"]["value"] == {"quota_usec": None, "period_usec": 100000}
+        assert result["cpu.stat"]["value"]["usage_usec"] == 0
+        assert result["memory.max"]["value"] == "max"
+        assert result["memory.peak"]["value"] == 9999
+        assert result["memory.events"]["value"] == {"oom": 0, "oom_kill": 0}
+        reads.clear()
+        absent = yourself.cgroup_v2_facts(None, fields=("memory.current",))
+        assert absent["memory.current"] == {
+            "ok": False, "reason": "not_observed" if os_name == "linux" else "unsupported_platform"}
+        assert reads == []
+    with pytest.raises(ValueError, match="unknown cgroup"):
+        yourself.cgroup_v2_facts(tmp_path, fields=("memory.current", "../private"))
+    assert reads == []
+    assert yourself.cgroup_v2_facts(tmp_path, fields=()) == {}
+
+
+@pytest.mark.parametrize("name,value", [
+    ("cpu.stat", b""), ("cpu.stat", b"usage_usec -1"),
+    ("cpu.stat", b"usage_usec 1\nusage_usec 2"), ("cpu.stat", b"bad"),
+    ("cpu.stat", b"bad/key 1"), ("cpu.max", b"0 100"),
+    ("cpu.max", b"1 0"), ("cpu.max", b"1 2 3"), ("cpu.max", b"bad 3"),
+    ("memory.current", b"-1"), ("memory.current", b"max"),
+    ("memory.peak", b"\xff"), ("memory.events", b"oom -1"),
+])
+def test_cgroup_v2_malformed_is_not_measured(tmp_path, name, value):
+    (tmp_path / name).write_bytes(value)
+    assert yourself.cgroup_v2_facts(tmp_path, fields=(name,)) == {
+        name: {"ok": False, "reason": "invalid_counter"}}
+
+
+def test_cgroup_v2_finite_quota_and_limit(tmp_path):
+    (tmp_path / "cpu.max").write_text("50000 100000", encoding="ascii")
+    (tmp_path / "memory.max").write_text("4096", encoding="ascii")
+    result = yourself.cgroup_v2_facts(tmp_path, fields=("cpu.max", "memory.max"))
+    assert result["cpu.max"]["value"] == {"quota_usec": 50000, "period_usec": 100000}
+    assert result["memory.max"]["value"] == 4096
+
+
+def test_cgroup_v2_partial_denial_and_bound_without_path_disclosure(tmp_path, monkeypatch):
+    (tmp_path / "memory.current").write_text("7", encoding="ascii")
+    (tmp_path / "cpu.stat").write_bytes(b"x" * 65537)
+    original = Path.open
+
+    def denied(path, *args, **kwargs):
+        if path.name == "memory.peak":
+            raise PermissionError("private-path " + str(path))
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", denied)
+    result = yourself.cgroup_v2_facts(tmp_path)
+    assert result["memory.current"] == {"ok": True, "value": 7}
+    assert result["cpu.stat"] == {"ok": False, "reason": "observation_limit"}
+    assert result["memory.peak"] == {"ok": False, "reason": "PermissionError"}
+    assert result["memory.max"] == {"ok": False, "reason": "FileNotFoundError"}
+    assert str(tmp_path) not in json.dumps(result)
+
