@@ -193,6 +193,19 @@ def test_resources_cgroup_v1_and_unlimited(tmp_path):
     assert yourself.resource_facts(proc_root=_proc(tmp_path), cgroup_root=cg)["cpu_limit"] == 2.0
 
 
+@pytest.mark.parametrize("token,expected", [
+    ("90061.5", 90061), ("0.0", 0), ("-0.1", None), ("-1", None),
+    ("nan", None), ("inf", None), ("-inf", None), ("1e9999", None),
+    ("garbage", None),
+])
+def test_resources_invalid_uptime_is_unobserved(tmp_path, token, expected):
+    proc = _proc(tmp_path)
+    (proc / "uptime").write_text(token + " 100.0\n")
+    res = yourself.resource_facts(proc_root=proc, cgroup_root=tmp_path / "cg")
+    assert res["uptime_seconds"] == expected
+    assert res["memory_total_bytes"] == 2048 * 1024
+
+
 def test_missing_sources_are_none(tmp_path):
     res = yourself.resource_facts(proc_root=tmp_path, cgroup_root=tmp_path)
     assert res["memory_total_bytes"] is None and res["load"] is None and res["cpu_limit"] is None
