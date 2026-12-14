@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Mutation checks for runner fingerprint helpers; expects zero survivors."""
 import sys, tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -9,6 +10,7 @@ TESTS = ROOT / "tests" / "test_runner_fingerprint.py"
 
 if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(ROOT))
+import yourself
 from scripts.yourself_support import load_vendored
 
 # Each mutation is (name, old, new, pytest node ids that must fail if mutation survives)
@@ -187,7 +189,7 @@ def _run_tests(mutated_path, nodeids, receipt_path, cli_args, validate):
         "spec.loader.exec_module(mod)\n"
         "import pytest\n"
         "raise SystemExit(pytest.main(%r))\n"
-    ) % (str(mutated_path), ["-q", "-p", "vendor.xprobe_pytest",
+    ) % (str(mutated_path), ["-q", "-p", "vendor.xprobe_pytest", "-p", "no:cacheprovider",
                              "--xprobe-jsonl=" + str(receipt_path), *nodes])
     try:
         proc = cli_args.run_command(cli_args.Command((sys.executable, "-c", code)), cwd=ROOT, timeout=30)
@@ -211,16 +213,22 @@ def main():
     if baseline != "SURVIVE":
         print("baseline: incomplete or failed (%s, %s)" % (baseline, code))
         return 1
-    rows = []
-    for name, old, new, nodeids in MUTATIONS:
+
+    def mutant(mutation):
+        name, old, new, nodeids = mutation
         if old not in original:
-            rows.append((name, "ERROR", "pattern missing"))
-            continue
+            return name, "ERROR", "pattern missing"
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp) / "yourself.py"
             target.write_text(original.replace(old, new, 1), encoding="utf-8")
             status, code = _run_tests(target, nodeids, Path(tmp) / "receipt.jsonl", cli_args, validate)
-        rows.append((name, status, code))
+        return name, status, code
+
+    # Mutants are independent: each has its own temporary source and receipt,
+    # and no shared pytest cache. Bounded by the CPUs this process may use now.
+    cpus = yourself.resource_facts()
+    with ThreadPoolExecutor(max_workers=min(4, cpus["usable_cpus"] or cpus["cpus"] or 1)) as pool:
+        rows = list(pool.map(mutant, MUTATIONS))
     print("| mutation | result | exit |")
     print("| --- | --- | --- |")
     for name, status, code in rows:
