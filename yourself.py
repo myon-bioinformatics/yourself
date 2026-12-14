@@ -723,8 +723,10 @@ def resource_facts(*, proc_root="/proc", cgroup_root="/sys/fs/cgroup"):
     uptime = (_read(proc / "uptime") or "").split()
     if uptime:
         try:
-            facts["uptime_seconds"] = int(float(uptime[0]))
-        except ValueError:
+            seconds = float(uptime[0])
+            if seconds >= 0:
+                facts["uptime_seconds"] = int(seconds)
+        except (ValueError, OverflowError):
             pass
     # cgroup v2 then v1; "max" or a huge v1 sentinel means unlimited (None).
     memory = _read(cg / "memory.max") or _read(cg / "memory" / "memory.limit_in_bytes")
