@@ -563,7 +563,11 @@ _PROBES = {
 
 def probe(argv, *, timeout=3, max_lines=20):
     """Run one fixed argv; ok is True only for exit 0. Output is bounded."""
-    if not shutil.which(argv[0]):
+    return _run_probe(argv, bool(shutil.which(argv[0])), timeout, max_lines)
+
+
+def _run_probe(argv, available, timeout, max_lines=20):
+    if not available:
         return {"ok": False, "lines": [], "error": "not_installed"}
     try:
         done = subprocess.run(list(argv), shell=False, stdin=subprocess.DEVNULL, capture_output=True,
@@ -581,11 +585,20 @@ def probe(argv, *, timeout=3, max_lines=20):
     return result
 
 
-def probe_all(names=None, *, timeout=3):
+def probe_all(names=None, *, timeout=3, inventory=()):
+    """Reuse presence from this invocation's command_inventory, never prior probe output."""
     names = tuple(_PROBES) if names is None else tuple(names)
     if any(n not in _PROBES for n in names):
         raise ValueError("unsupported probe name")
-    return {name: probe(_PROBES[name], timeout=timeout) for name in names}
+    present = {row["name"]: row["available"] for row in inventory}
+    results = {}
+    for name in dict.fromkeys(names):
+        argv = _PROBES[name]
+        tool = argv[0]
+        if tool not in present:
+            present[tool] = bool(shutil.which(tool))
+        results[name] = _run_probe(argv, present[tool], timeout)
+    return results
 
 
 def hosts_facts(*, etc_root="/etc", proc_root="/proc"):
@@ -1303,16 +1316,16 @@ def runner_fingerprint(*, environ=None, root="/", etc_root="/etc", sys_root="/sy
 
     observed_at = datetime.now(timezone.utc).isoformat(timespec="microseconds")
     environ = environ if environ is not None else os.environ
-    tool_cache = _env_soft("RUNNER_TOOL_CACHE", environ)
+    actions = {key: _env_soft(key, environ) for key in (*_RUNNER_ENV_KEYS, *_CI_OBSERVATION_KEYS)}
+    tool_cache = actions["RUNNER_TOOL_CACHE"]
     if not tool_cache["ok"]:
-        tool_cache = _env_soft("AGENT_TOOLSDIRECTORY", environ)
+        tool_cache = actions["AGENT_TOOLSDIRECTORY"]
     caches = []
     if tool_cache.get("ok"):
         caches.append(_tool_cache_inventory(tool_cache["value"]))
     fingerprint = {"schema": "runner-fingerprint/1",
                    "observed_at_utc": observed_at,
-                   "github_actions_env": {key: _env_soft(key, environ)
-                                          for key in (*_RUNNER_ENV_KEYS, *_CI_OBSERVATION_KEYS)},
+                   "github_actions_env": actions,
                    "imagedata": _parse_imagedata(_imagedata_paths(root)),
                    "os_identity": _os_identity(etc_root=etc_root),
                    "kernel": _kernel_facts(),
@@ -1321,7 +1334,7 @@ def runner_fingerprint(*, environ=None, root="/", etc_root="/etc", sys_root="/sy
                               "bits": 64 if sys.maxsize > 2 ** 32 else 32},
                    "cloud": _dmi_facts(sys_root=sys_root, root=root),
                    "dpkg": _dpkg_inventory(list_path=dpkg_list_path),
-                   "tool_cache": tool_cache,
+                   "tool_cache": tool_cache.copy(),
                    "tool_cache_contents": caches,
                    "imds": None}
     if imds:
@@ -2045,12 +2058,11 @@ def main(argv=None):
         facts["resources"] = resource_facts()
         if not args.no_network:
             facts["listeners"] = listener_ports(addresses=True)
-        if not args.no_network:
             facts["container"] = container_facts()
             facts["network"] = network_facts()
             facts["hosts"] = hosts_facts()
         if not args.no_probes:
-            facts["probes"] = probe_all()
+            facts["probes"] = probe_all(inventory=facts["commands"])
         facts["runtimes"] = runtime_facts(versions=False)
         if args.versions:
             git = next(row for row in facts["commands"] if row["name"] == "git")
