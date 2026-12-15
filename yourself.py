@@ -711,12 +711,14 @@ def resource_facts(*, proc_root="/proc", cgroup_root="/sys/fs/cgroup"):
             pass
     for line in (_read(proc / "meminfo") or "").splitlines():
         key, _, rest = line.partition(":")
+        target = {"MemTotal": "memory_total_bytes", "MemAvailable": "memory_available_bytes",
+                  "SwapTotal": "swap_total_bytes"}.get(key)
         value = rest.split()
-        if value and value[0].isdigit():
-            target = {"MemTotal": "memory_total_bytes", "MemAvailable": "memory_available_bytes",
-                      "SwapTotal": "swap_total_bytes"}.get(key)
-            if target:
-                facts[target] = int(value[0]) * 1024
+        # proc meminfo reports ASCII decimal kB; reject values outside uint64 bytes.
+        if target and len(value) == 2 and value[1] == "kB" and re.fullmatch(r"[0-9]{1,17}", value[0]):
+            number = int(value[0]) * 1024
+            if number < 2 ** 64:
+                facts[target] = number
     loadavg = (_read(proc / "loadavg") or "").split()
     if len(loadavg) >= 3:
         facts["load"] = loadavg[:3]
