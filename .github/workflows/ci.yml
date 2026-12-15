@@ -87,7 +87,9 @@ jobs:
 
   test:
     if: needs.changes.outputs.product_changed == 'true'
-    needs: [changes, resolve-vendor]
+    # ⏱ independent of resolve-vendor: recreate leaves the checked-in bytes unchanged, so this job
+    # verifies its own checkout offline. Both start after changes; failure-identity waits for both.
+    needs: changes
     name: pytest (${{ matrix.os }}, Python ${{ matrix.python }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
@@ -123,12 +125,7 @@ jobs:
           ref: main
           path: .vendor-sync-tools
           persist-credentials: false
-      - name: Download resolved vendor snapshot
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: vendor-snapshot
-          path: .
-      - name: Verify resolved vendor snapshot
+      - name: Verify locked vendor files offline
         run: python -S .vendor-sync-tools/tools/vendor_sync.py check --manifest vendor.lock.json
       - name: Compile artifact and CLI
         run: python -m py_compile yourself.py scripts/yourself_cli.py scripts/ci_checks.py vendor/xprobe_pytest.py

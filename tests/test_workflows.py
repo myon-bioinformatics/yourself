@@ -164,7 +164,11 @@ def test_public_vendor_ci_updates_without_repository_writes():
     assert not any(s.get('name') == 'Update public vendor files for this run' for s in resolve)
     dispatch = ci.get('on', {}).get('workflow_dispatch')
     assert dispatch is None or not (isinstance(dispatch, dict) and 'vendor-mode' in dispatch.get('inputs', {}))
-    assert set(jobs['test']['needs']) == {'changes', 'resolve-vendor'}
+    # ⏱ test starts with resolve-vendor instead of waiting for it: it reads no output or artifact of it
+    assert jobs['test']['needs'] == 'changes'
+    assert 'needs.resolve-vendor' not in json.dumps(jobs['test'])
+    assert jobs['resolve-vendor']['if'] == jobs['test']['if']
+    assert {'resolve-vendor', 'test'} <= set(jobs['failure-identity']['needs'])
     assert jobs['resolve-vendor']['needs'] == 'changes'
     assert jobs['test']['if'] == "needs.changes.outputs.product_changed == 'true'"
     assert not any('vendor_sync.py promote' in s.get('run', '') for steps in (resolve, test) for s in steps)
@@ -172,11 +176,11 @@ def test_public_vendor_ci_updates_without_repository_writes():
     assert [s['run'] for s in resolve if 'vendor_sync.py' in s.get('run', '')] == [
         'python -S .vendor-sync-tools/tools/vendor_sync.py recreate --manifest vendor.lock.json']
     assert not any('vendor_sync.py materialize' in s.get('run', '') for s in resolve)
-    download = next(i for i,s in enumerate(test) if s.get('uses', '').startswith('actions/download-artifact@'))
-    verify = next(i for i,s in enumerate(test) if s.get('name') == 'Verify resolved vendor snapshot')
-    assert test[download]['with']['name'] == 'vendor-snapshot'
+    assert not any(s.get('uses', '').startswith('actions/download-artifact@') for s in test)
+    verify = next(i for i,s in enumerate(test) if s.get('name') == 'Verify locked vendor files offline')
     run_tests = next(i for i,s in enumerate(test) if s.get('name') == 'Test with branch coverage')
-    assert download < verify < run_tests
+    assert verify < run_tests
+    assert next(s for s in resolve if s.get('name') == 'Preserve resolved vendor snapshot')['with']['name'] == 'vendor-snapshot'
     assert 'vendor_sync.py check' in test[verify]['run']
     assert all('vendor_sync.py promote' not in s.get('run', '') for s in test)
     for steps, name in ((resolve, 'Preserve resolved vendor snapshot'), (test, 'Preserve vendor lock used by this run')):

@@ -26,8 +26,10 @@ that supports hard links; it has no overwrite fallback.
 
 The `resolve-vendor` job uses the shared `recreate` command, which checks all
 checked-in copies before fetching and verifying every locked destination and
-replacing the checkout bytes. Every OS/Python job downloads the same `vendor-snapshot`,
-verifies it offline, and runs the existing tests. No unused module is enrolled
+replacing the checkout bytes. A successful `recreate` leaves those bytes unchanged, so every
+OS/Python job starts together with `resolve-vendor`, verifies its own checkout against the lock
+offline (`check`), and runs the existing tests; `failure-identity` waits for both. The resolved
+`vendor-snapshot` is kept as evidence. No unused module is enrolled
 solely to exercise the vendor tool; its owner tests enrollment and failure paths.
 
 The resolved lock and locked files are preserved before and after tests,
