@@ -180,6 +180,40 @@ def test_resources_cgroup_v2(tmp_path):
     assert "cgroup limit 1.5" in text and "cgroup limit 0.5 GiB" in text and "uptime: 1d 1h01m" in text
 
 
+@pytest.mark.parametrize("raw,expected", [
+    ("2048 kB", 2048 * 1024), ("0 kB", 0), ("", None),
+    ("² kB", None), ("９ kB", None), ("9" * 5000 + " kB", None),
+    ("-1 kB", None), ("2048", None), ("2048 MB", None),
+    ("2048 kB extra", None),
+    ("18014398509481983 kB", (2 ** 54 - 1) * 1024),
+    ("18014398509481984 kB", None),
+])
+def test_resources_invalid_meminfo_is_unobserved(tmp_path, monkeypatch, raw, expected):
+    proc = _proc(tmp_path)
+    (proc / "meminfo").write_text(
+        f"MemTotal: {raw}\nMemAvailable: 1024 kB\nSwapTotal: 0 kB\n",
+        encoding="utf-8",
+    )
+    cg = tmp_path / "cg"
+    cg.mkdir()
+    (cg / "cpu.max").write_text("50000 100000")
+    original = Path.open
+    reads = []
+
+    def observed(path, *args, **kwargs):
+        if path == proc / "meminfo":
+            reads.append(path)
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", observed)
+    result = yourself.resource_facts(proc_root=proc, cgroup_root=cg)
+    assert result["memory_total_bytes"] == expected
+    assert result["memory_available_bytes"] == 1024 * 1024
+    assert result["swap_total_bytes"] == 0
+    assert result["cpu_limit"] == 0.5 and result["uptime_seconds"] == 90061
+    assert reads == [proc / "meminfo"]
+
+
 def test_resources_cgroup_v1_and_unlimited(tmp_path):
     cg = tmp_path / "cg"
     (cg / "memory").mkdir(parents=True)
