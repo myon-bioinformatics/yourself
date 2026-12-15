@@ -425,3 +425,13 @@ Only `yourself.py` is installed; development dependency groups are not runtime r
 ### Fresh environment observations
 
 `runtime_facts(environ=..., versions=True)` observes the supplied PATH on every call, including the git version probe. A report from before a tool install or PATH change is historical evidence, not evidence that the current command can run. Reobserve after environment changes; do not treat directory names, version pins, or a cached report as executed-version proof. The current Python interpreter remains the observer's interpreter, and no environment contents or raw command output are added to the version report.
+
+
+### Clock observation
+
+`clock_facts()` observes the current host once and returns `unix_seconds`,
+`observed_at_utc`, `local_time`, `timezone` (or `None` when the name is
+unavailable), and `offset_minutes`. The values describe the same second.
+`session_facts()` reuses this observation. Format the timestamp or feed it
+to a timeline/clock renderer in the caller; no additional scheduler or
+display state is supplied.

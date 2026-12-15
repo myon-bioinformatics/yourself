@@ -262,6 +262,53 @@ def test_missing_sources_are_none(tmp_path):
     assert res["memory_total_bytes"] is None and res["load"] is None and res["cpu_limit"] is None
 
 
+def test_clock_facts_single_instant_and_session_reuse(monkeypatch):
+    import datetime
+
+    original = datetime.datetime
+    calls = []
+    east = datetime.timezone(datetime.timedelta(hours=5, minutes=45))
+
+    class Fixed(original):
+        @classmethod
+        def now(cls, tz=None):
+            calls.append(tz)
+            return cls(2026, 12, 15, 18, 20, 59, 999999, tzinfo=tz)
+
+        def astimezone(self, tz=None):
+            return super().astimezone(east if tz is None else tz)
+
+    monkeypatch.setattr(datetime, "datetime", Fixed)
+    monkeypatch.setenv("TZ", "Asia/Kathmandu")
+    fact = yourself.clock_facts()
+    assert calls == [datetime.timezone.utc]
+    assert fact == {
+        "unix_seconds": int(original(2026, 12, 15, 18, 20, 59,
+                                     tzinfo=datetime.timezone.utc).timestamp()),
+        "observed_at_utc": "2026-12-15T18:20:59+00:00",
+        "local_time": "2026-12-16T00:05:59+05:45",
+        "timezone": "Asia/Kathmandu", "offset_minutes": 345,
+    }
+    session = yourself.session_facts()
+    assert session["local_time"] == fact["local_time"]
+    assert session["timezone"] == fact["timezone"]
+    assert len(calls) == 2
+
+
+def test_clock_facts_unknown_zone_keeps_observed_offset(monkeypatch):
+    from datetime import datetime
+    monkeypatch.delenv("TZ", raising=False)
+    monkeypatch.setattr(yourself, "_read", lambda path: None)
+    def untargeted(_):
+        raise OSError("no IANA name available")
+    monkeypatch.setattr(yourself.os, "readlink", untargeted)
+    fact = yourself.clock_facts()
+    assert fact["timezone"] is None
+    local = datetime.fromisoformat(fact["local_time"])
+    assert int(local.timestamp()) == fact["unix_seconds"]
+    assert fact["offset_minutes"] == int(local.utcoffset().total_seconds() / 60)
+
+
 def test_session_facts_flags_only_for_secrets(monkeypatch):
     monkeypatch.setenv("SSL_CERT_FILE", "/secret/path.pem")
     monkeypatch.setenv("TZ", "Asia/Tokyo")
