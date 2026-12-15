@@ -357,7 +357,7 @@ class DiagnoseRuntimeTests(unittest.TestCase):
         # create=False checks that the API exists on the tested runtime floor.
         self.release = stack.enter_context(patch.object(yourself.platform, 'freedesktop_os_release',
             return_value={'ID': 'fake-linux', 'VERSION_ID': '1', 'PRIVATE': 'not-reported'}))
-        stack.enter_context(patch.object(yourself, 'collect', return_value={
+        self.collect = stack.enter_context(patch.object(yourself, 'collect', return_value={
             'schema_version': 1,
             'os': {'system': 'Linux', 'release': 'fake', 'machine': 'fake'},
             'runtime': {'implementation': 'CPython', 'version': '3.11.0', 'bits': 64},
@@ -387,23 +387,32 @@ class DiagnoseRuntimeTests(unittest.TestCase):
                             for row in report['commands']))
         self.assertNotIn('not-reported', yourself.to_json(report))
         self.release.assert_called_once_with()
+        self.collect.assert_called_once_with(include_host=False)
+        self.system.assert_not_called()
         self.workspace.assert_not_called()
         self.command_run.assert_not_called()
         self.open.assert_not_called()
 
     def test_unreadable_release_is_not_a_crash_or_a_message_leak(self):
-        self.release.side_effect = OSError('private filesystem location')
-        report = yourself.diagnose(commands=[])
-        self.assertIsNone(report['os_release'])
-        self.assertNotIn('private filesystem', yourself.to_json(report))
+        for error in (OSError('private filesystem location'),
+                      UnicodeDecodeError('utf-8', b'\xff', 0, 1, 'private filesystem location')):
+            with self.subTest(error=type(error).__name__):
+                self.release.side_effect = error
+                self.release.reset_mock()
+                report = yourself.diagnose(commands=[])
+                self.assertIsNone(report['os_release'])
+                self.assertEqual(report['runtime']['implementation'], 'CPython')
+                self.assertNotIn('private filesystem', yourself.to_json(report))
+                self.release.assert_called_once_with()
         self.command_run.assert_not_called()
 
     def test_non_linux_does_not_request_os_release(self):
         for system in ('Darwin', 'Windows'):
             with self.subTest(system=system):
-                self.system.return_value = system
+                self.collect.return_value['os']['system'] = system
                 report = yourself.diagnose(commands=[])
                 self.assertIsNone(report['os_release'])
+        self.system.assert_not_called()
         self.release.assert_not_called()
         self.command_run.assert_not_called()
 
