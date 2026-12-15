@@ -331,9 +331,9 @@ from types import SimpleNamespace
 api = runpy.run_path(sys.argv[1], run_name=Path(sys.argv[1]).stem)
 main = api["main"]
 scope = main.__globals__
-scope.update(collect=lambda **kwargs: {},
+scope.update(collect=lambda **kwargs: {"os": {"system": "synthetic"}},
              workspace_facts=lambda path: {"errors": []},
-             platform=SimpleNamespace(system=lambda: "synthetic"),
+             platform=SimpleNamespace(),
              session_facts=lambda: None, resource_facts=lambda: None,
              version_pins=lambda path: {}, python_packages=lambda: {})
 observations = []

@@ -392,11 +392,11 @@ def diagnose(*, directory=None, include_host=False, versions=False,
     facts['workspace'] = workspace_facts(directory) if directory is not None else None
     facts['listeners'] = listener_ports() if ports else None
     facts['os_release'] = None
-    if platform.system() == 'Linux':
+    if facts['os']['system'] == 'Linux':
         try:
             release = platform.freedesktop_os_release()
             facts['os_release'] = {k: release[k] for k in ('ID', 'VERSION_ID') if k in release}
-        except OSError:
+        except (OSError, UnicodeError):
             pass
     return facts
 
