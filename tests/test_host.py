@@ -525,6 +525,91 @@ def test_ipv6_loopback(tmp_path, monkeypatch):
     assert yourself._ipv6_loopback(tmp_path) is None
 
 
+
+def test_shared_ipv6_observation_is_once_per_invocation(fake_roots, monkeypatch):
+    monkeypatch.setattr(yourself.platform, "system", lambda: "Linux")
+    path = fake_roots["proc"] / "net" / "if_inet6"
+    original = Path.read_text
+    reads = []
+
+    def changing_read(self, *args, **kwargs):
+        if self == path:
+            reads.append(self)
+            return ("00000000000000000000000000000001 01 80 10 80 lo\n"
+                    if len(reads) == 1 else "")
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", changing_read)
+    observation = yourself._ipv6_observation(fake_roots["proc"])
+    net = yourself.network_facts(proc_root=fake_roots["proc"], sys_root=fake_roots["sys"],
+                                 etc_root=fake_roots["etc"], _ipv6=observation)
+    hosts = yourself.hosts_facts(proc_root=fake_roots["proc"], etc_root=fake_roots["etc"],
+                                 _ipv6=observation)
+    assert len(reads) == 1
+    assert net["ipv6"] == [{"address": "0000:0000:0000:0000:0000:0000:0000:0001", "interface": "lo"}]
+    assert hosts["ipv6_loopback"] is True
+    net["ipv6"][0]["address"] = "changed"
+    assert observation[0][0]["address"].endswith(":0001")
+    assert yourself._ipv6_loopback(fake_roots["proc"]) is False
+    assert len(reads) == 2
+
+
+@pytest.mark.parametrize("failure", [PermissionError, UnicodeDecodeError])
+def test_ipv6_read_failure_is_unknown(fake_roots, monkeypatch, failure):
+    monkeypatch.setattr(yourself.platform, "system", lambda: "Linux")
+    original = Path.read_text
+    path = fake_roots["proc"] / "net" / "if_inet6"
+
+    def failed_read(self, *args, **kwargs):
+        if self == path:
+            if failure is UnicodeDecodeError:
+                raise UnicodeDecodeError("ascii", b"\\xff", 0, 1, "invalid")
+            raise PermissionError("unavailable")
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", failed_read)
+    observation = yourself._ipv6_observation(fake_roots["proc"])
+    net = yourself.network_facts(proc_root=fake_roots["proc"], sys_root=fake_roots["sys"],
+                                 etc_root=fake_roots["etc"], _ipv6=observation)
+    assert net["ipv6"] == []
+    assert "ipv6:" + failure.__name__ in net["errors"]
+    assert yourself._ipv6_loopback(fake_roots["proc"], observation=observation) is None
+
+
+def test_malformed_ipv6_record_does_not_claim_absence(fake_roots, monkeypatch):
+    monkeypatch.setattr(yourself.platform, "system", lambda: "Linux")
+    path = fake_roots["proc"] / "net" / "if_inet6"
+    path.write_text("invalid\n")
+    observation = yourself._ipv6_observation(fake_roots["proc"])
+    assert observation == ([], "invalid_record")
+    assert yourself._ipv6_loopback(fake_roots["proc"], observation=observation) is None
+    path.write_text("invalid\n00000000000000000000000000000001 01 80 10 80 lo\n")
+    assert yourself._ipv6_loopback(fake_roots["proc"]) is True
+
+
+def test_cli_shares_ipv6_read(tmp_path, monkeypatch, capsys):
+    original = Path.read_text
+    reads = []
+
+    def counted(self, *args, **kwargs):
+        if self == Path("/proc/net/if_inet6"):
+            reads.append(self)
+            return "00000000000000000000000000000001 01 80 10 80 lo\n"
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", counted)
+    monkeypatch.setattr(yourself.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(yourself, "python_packages", lambda: {"count": 0, "errors": []})
+    yourself.main(["--directory", str(tmp_path), "--no-probes", "--format", "json"])
+    report = json.loads(capsys.readouterr().out)
+    assert len(reads) == 1
+    assert report["network"]["ipv6"][0]["address"].endswith(":0001")
+    assert report["hosts"]["ipv6_loopback"] is True
+    reads.clear()
+    yourself.main(["--directory", str(tmp_path), "--no-probes", "--no-network", "--format", "json"])
+    assert reads == []
+
+
 def test_localhost_lines(tmp_path, monkeypatch):
     monkeypatch.setattr(yourself.platform, "system", lambda: "Linux")
     (tmp_path / "hosts").write_text("127.0.0.1 localhost\n")

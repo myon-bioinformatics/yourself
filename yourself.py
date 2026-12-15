@@ -438,7 +438,7 @@ def no_proxy_covers(value=None):
     return covers
 
 
-def network_facts(*, proc_root="/proc", sys_root="/sys", etc_root="/etc"):
+def network_facts(*, proc_root="/proc", sys_root="/sys", etc_root="/etc", _ipv6=None):
     """Local network configuration from files only: no packets, DNS or commands.
 
     Host name, interfaces with state, IPv4/IPv6 addresses, default route and
@@ -471,16 +471,10 @@ def network_facts(*, proc_root="/proc", sys_root="/sys", etc_root="/etc"):
                 facts["ipv4"].append(previous)
     except OSError as error:
         facts["errors"].append("ipv4:" + type(error).__name__)
-    try:
-        for line in (proc / "net" / "if_inet6").read_text(encoding="ascii").splitlines():
-            fields = line.split()
-            if len(fields) == 6 and len(fields[0]) == 32:
-                address = ":".join(fields[0][i:i + 4] for i in range(0, 32, 4))
-                facts["ipv6"].append({"address": address, "interface": fields[5]})
-    except FileNotFoundError:
-        pass  # IPv6 disabled is an observation, not an error
-    except OSError as error:
-        facts["errors"].append("ipv6:" + type(error).__name__)
+    rows, reason = _ipv6_observation(proc) if _ipv6 is None else _ipv6
+    facts["ipv6"] = [row.copy() for row in rows]
+    if reason not in (None, "FileNotFoundError"):
+        facts["errors"].append("ipv6:" + reason)
     try:
         for line in (proc / "net" / "route").read_text(encoding="ascii").splitlines()[1:]:
             fields = line.split()
@@ -601,7 +595,7 @@ def probe_all(names=None, *, timeout=3, inventory=()):
     return results
 
 
-def hosts_facts(*, etc_root="/etc", proc_root="/proc"):
+def hosts_facts(*, etc_root="/etc", proc_root="/proc", _ipv6=None):
     """What /etc/hosts maps localhost-like names to (no DNS lookup).
 
     'localhost' can mean 127.0.0.1 or ::1; a server bound to only one of them
@@ -624,21 +618,36 @@ def hosts_facts(*, etc_root="/etc", proc_root="/proc"):
                     found[name].append(fields[0])
     except OSError as error:
         return {"measured": False, "error": type(error).__name__, "names": found,
-                "ipv6_loopback": _ipv6_loopback(proc_root)}
-    return {"measured": True, "names": found, "ipv6_loopback": _ipv6_loopback(proc_root)}
+                "ipv6_loopback": _ipv6_loopback(proc_root, observation=_ipv6)}
+    return {"measured": True, "names": found, "ipv6_loopback": _ipv6_loopback(proc_root, observation=_ipv6)}
 
 
-def _ipv6_loopback(proc_root):
-    """True when ::1 is configured on Linux (/proc/net/if_inet6); None off Linux.
+def _ipv6_observation(proc_root):
+    """Read one local IPv6 table; preserve missing, denied and malformed evidence."""
+    try:
+        text = (Path(proc_root) / "net" / "if_inet6").read_text(encoding="ascii")
+    except (OSError, UnicodeError) as error:
+        return [], type(error).__name__
+    rows, reason = [], None
+    for line in text.splitlines():
+        fields = line.split()
+        if len(fields) != 6 or not re.fullmatch(r"[0-9a-fA-F]{32}", fields[0]):
+            reason = "invalid_record"
+            continue
+        raw = fields[0].lower()
+        rows.append({"address": ":".join(raw[i:i + 4] for i in range(0, 32, 4)),
+                     "interface": fields[5]})
+    return rows, reason
 
-    A missing if_inet6 on Linux means IPv6 is disabled, so ::1 cannot answer.
-    """
+
+def _ipv6_loopback(proc_root, *, observation=None):
+    """True when ::1 is observed; missing Linux table is false, unknown is None."""
     if platform.system() != "Linux":
         return None
-    text = _read(Path(proc_root) / "net" / "if_inet6")
-    if text is None:
-        return False
-    return any(line.split()[:1] == ["00000000000000000000000000000001"] for line in text.splitlines())
+    rows, reason = _ipv6_observation(proc_root) if observation is None else observation
+    if any(row["address"] == "0000:0000:0000:0000:0000:0000:0000:0001" for row in rows):
+        return True
+    return False if reason in (None, "FileNotFoundError") else None
 
 
 def _read(path):
@@ -2059,8 +2068,9 @@ def main(argv=None):
         if not args.no_network:
             facts["listeners"] = listener_ports(addresses=True)
             facts["container"] = container_facts()
-            facts["network"] = network_facts()
-            facts["hosts"] = hosts_facts()
+            ipv6 = _ipv6_observation("/proc")
+            facts["network"] = network_facts(_ipv6=ipv6)
+            facts["hosts"] = hosts_facts(_ipv6=ipv6)
         if not args.no_probes:
             facts["probes"] = probe_all(inventory=facts["commands"])
         facts["runtimes"] = runtime_facts(versions=False)
