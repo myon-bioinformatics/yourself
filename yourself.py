@@ -728,15 +728,31 @@ def resource_facts(*, proc_root="/proc", cgroup_root="/sys/fs/cgroup"):
                 facts["uptime_seconds"] = int(seconds)
         except (ValueError, OverflowError):
             pass
-    # cgroup v2 then v1; "max" or a huge v1 sentinel means unlimited (None).
-    memory = _read(cg / "memory.max") or _read(cg / "memory" / "memory.limit_in_bytes")
-    if memory and memory.isdigit() and int(memory) < 2 ** 60:
-        facts["memory_limit_bytes"] = int(memory)
-    cpu = (_read(cg / "cpu.max") or "").split()
-    quota, period = (cpu + [None, None])[:2] if cpu else (_read(cg / "cpu" / "cpu.cfs_quota_us"),
-                                                         _read(cg / "cpu" / "cpu.cfs_period_us"))
-    if quota and period and quota.lstrip("-").isdigit() and period.isdigit() and int(quota) > 0 and int(period) > 0:
-        facts["cpu_limit"] = round(int(quota) / int(period), 2)
+    # Reuse the bounded v2 observer; v1 fallback only when the v2 file is absent.
+    # A malformed, denied or unlimited v2 counter is not evidence of a v1 limit.
+    limits = cgroup_v2_facts(cg, fields=("memory.max", "cpu.max"))
+    memory, cpu = limits["memory.max"], limits["cpu.max"]
+    memory_value = memory.get("value")
+    cpu_value = cpu.get("value")
+    if memory.get("reason") == "FileNotFoundError":
+        try:
+            memory_value = _parse_cgroup_v2("memory.max", _read(cg / "memory" / "memory.limit_in_bytes") or "")
+        except ValueError:
+            pass
+    if cpu.get("reason") == "FileNotFoundError":
+        quota = _read(cg / "cpu" / "cpu.cfs_quota_us")
+        period = _read(cg / "cpu" / "cpu.cfs_period_us")
+        try:
+            cpu_value = _parse_cgroup_v2("cpu.max", f"{quota} {period}")
+        except ValueError:
+            pass
+    if type(memory_value) is int and memory_value < 2 ** 60:
+        facts["memory_limit_bytes"] = memory_value
+    if cpu_value is not None and cpu_value["quota_usec"] is not None:
+        try:
+            facts["cpu_limit"] = round(cpu_value["quota_usec"] / cpu_value["period_usec"], 2)
+        except OverflowError:
+            pass
     try:
         import resource
         soft, _hard = resource.getrlimit(resource.RLIMIT_NOFILE)
