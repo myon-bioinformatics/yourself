@@ -420,6 +420,23 @@ def test_each_probe_is_true_or_false_with_reason(fake_run):
     assert any("{{.Name}} {{.Driver}} {{.Scope}}" in argv for argv, _ in fake_run)
 
 
+def test_probe_batch_reuses_presence_and_distinct_results_only_within_call(fake_run, monkeypatch):
+    lookups = []
+    monkeypatch.setattr(yourself.shutil, "which", lambda name: lookups.append(name) or "/bin/" + name)
+    names = ["docker.context", "docker.server", "docker.context"]
+    results = yourself.probe_all(names)
+    assert list(results) == names[:2]
+    assert lookups == ["docker"]
+    assert [argv[1] for argv, _ in fake_run] == ["context", "version"]
+    missing = [{"name": "docker", "available": False}]
+    assert all(row["error"] == "not_installed" for row in yourself.probe_all(names, inventory=missing).values())
+    assert len(fake_run) == 2 and lookups == ["docker"]
+    yourself.probe_all(names, inventory=[{"name": "docker", "available": True}])
+    assert len(fake_run) == 4 and lookups == ["docker"]
+    yourself.probe_all(names)
+    assert len(fake_run) == 6 and lookups == ["docker", "docker"]
+
+
 def test_missing_command_is_not_installed_without_running(monkeypatch):
     monkeypatch.setattr(yourself.shutil, "which", lambda name: None)
     monkeypatch.setattr(yourself.subprocess, "run", lambda *a, **k: pytest.fail("ran a missing tool"))

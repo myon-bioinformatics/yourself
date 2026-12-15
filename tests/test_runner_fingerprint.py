@@ -284,6 +284,24 @@ def test_dpkg_non_linux(monkeypatch):
     assert fp["dpkg"]["reason"] == "unsupported_platform"
 
 
+def test_runner_cache_and_receipt_share_one_observation_per_key(tmp_path, monkeypatch):
+    reads = []
+    original = yourself._env_soft
+    def counted(name, environ):
+        reads.append(name)
+        return original(name, environ)
+    monkeypatch.setattr(yourself, "_env_soft", counted)
+    monkeypatch.setattr(yourself, "_dpkg_inventory", lambda **kw: None)
+    env = {"AGENT_TOOLSDIRECTORY": str(tmp_path)}
+    for key in ("AGENT_TOOLSDIRECTORY", "RUNNER_TOOL_CACHE"):
+        reads.clear()
+        env[key] = str(tmp_path / key)
+        fp = yourself.runner_fingerprint(environ=env, root=tmp_path, etc_root=tmp_path, sys_root=tmp_path)
+        assert reads.count("AGENT_TOOLSDIRECTORY") == reads.count("RUNNER_TOOL_CACHE") == 1
+        assert fp["tool_cache"] == fp["github_actions_env"][key] == {"ok": True, "value": env[key]}
+        assert fp["tool_cache"] is not fp["github_actions_env"][key]
+
+
 def test_tool_cache_inventory(tmp_path):
     cache = tmp_path / "cache"
     (cache / "node" / "20.0.0" / "x64").mkdir(parents=True)
