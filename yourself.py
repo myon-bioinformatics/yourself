@@ -13,7 +13,7 @@ __version__ = "0.6.0"
 __all__ = ["collect", "directory_summary", "directory_inventory", "to_json", "to_markdown", "to_text",
            "command_inventory", "workspace_facts", "listener_ports", "diagnose",
            "network_facts", "container_facts", "probe", "probe_all", "hosts_facts", "no_proxy_covers",
-           "resource_facts", "cgroup_v2_facts", "session_facts", "process_facts", "process_usage", "process_peak_rss", "process_resident_rss", "process_rss_snapshot", "runner_fingerprint", "runner_fingerprint_summary",
+           "resource_facts", "cgroup_v2_facts", "clock_facts", "session_facts", "process_facts", "process_usage", "process_peak_rss", "process_resident_rss", "process_rss_snapshot", "runner_fingerprint", "runner_fingerprint_summary",
            "reach", "runtime_facts", "python_packages",
            "main"]
 
@@ -762,30 +762,50 @@ def resource_facts(*, proc_root="/proc", cgroup_root="/sys/fs/cgroup"):
     return facts
 
 
+def clock_facts():
+    """One host clock observation, independent of rendering.
+
+    The Unix instant, UTC and local ISO timestamps and offset all describe the
+    same second. A missing system zone name is reported as None; the observed
+    local UTC offset remains known. This function neither schedules nor waits.
+    """
+    from datetime import datetime, timezone
+
+    instant = datetime.now(timezone.utc).replace(microsecond=0)
+    local = instant.astimezone()
+    zone = os.environ.get("TZ") or _read("/etc/timezone")
+    if not zone:
+        try:
+            target = os.readlink("/etc/localtime")
+            zone = target.split("zoneinfo/", 1)[1] if "zoneinfo/" in target else None
+        except OSError:
+            zone = None
+    offset = local.utcoffset()
+    return {"unix_seconds": int(instant.timestamp()),
+            "observed_at_utc": instant.isoformat(timespec="seconds"),
+            "local_time": local.isoformat(timespec="seconds"),
+            "timezone": zone,
+            "offset_minutes": int(offset.total_seconds() / 60) if offset is not None else None}
+
+
 def session_facts():
     """Who/where/when this process runs: user, shell, locale, time zone,
     display (headless?), Python executable and virtualenv, CA bundle and CI
     variables (set/unset only)."""
     import getpass
-    from datetime import datetime
     try:
         user = getpass.getuser()
     except Exception:  # no passwd entry in some containers
         user = None
     uid = os.getuid() if hasattr(os, "getuid") else None
-    zone = os.environ.get("TZ") or _read("/etc/timezone")
-    if not zone:
-        try:
-            zone = os.readlink("/etc/localtime").split("zoneinfo/", 1)[-1]
-        except OSError:
-            zone = None
+    observed_clock = clock_facts()
     flags = lambda names: {name: bool(os.environ.get(name)) for name in names}
     is_venv = sys.prefix != getattr(sys, "base_prefix", sys.prefix)
     return {"user": user, "uid": uid, "root": uid == 0 if uid is not None else None,
             "home": str(Path.home()) if os.environ.get("HOME") else None,
             "shell": Path(os.environ.get("SHELL", "")).name or None,
             "lang": os.environ.get("LC_ALL") or os.environ.get("LANG"),
-            "timezone": zone, "local_time": datetime.now().astimezone().isoformat(timespec="seconds"),
+            "timezone": observed_clock["timezone"], "local_time": observed_clock["local_time"],
             "display": flags(("DISPLAY", "WAYLAND_DISPLAY")),
             "python_executable": sys.executable, "virtualenv": is_venv,
             "virtualenv_name": Path(sys.prefix).name if is_venv else None,
