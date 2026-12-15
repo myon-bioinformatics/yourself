@@ -206,6 +206,57 @@ def test_resources_invalid_uptime_is_unobserved(tmp_path, token, expected):
     assert res["memory_total_bytes"] == 2048 * 1024
 
 
+@pytest.mark.parametrize("memory,cpu", [
+    ("max", "max 100000"), ("", ""), ("²", "² 100000"),
+    ("123x", "50000 100000 extra"), ("-1", "1 0"),
+    ("9" * 5000, "9" * 5000 + " 1"), ("invalid", "9" * 400 + " 1"),
+])
+def test_resources_v2_invalid_or_unlimited_never_falls_back(tmp_path, monkeypatch, memory, cpu):
+    cg = tmp_path / "cg"
+    (cg / "memory").mkdir(parents=True)
+    (cg / "cpu").mkdir()
+    (cg / "memory" / "memory.limit_in_bytes").write_text("1234")
+    (cg / "cpu" / "cpu.cfs_quota_us").write_text("200000")
+    (cg / "cpu" / "cpu.cfs_period_us").write_text("100000")
+    (cg / "memory.max").write_text(memory, encoding="utf-8")
+    (cg / "cpu.max").write_text(cpu, encoding="utf-8")
+    original = Path.open
+    reads = []
+
+    def observed(path, *args, **kwargs):
+        if cg in path.parents:
+            reads.append(path.name)
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", observed)
+    for system in ("linux", "darwin", "win32"):
+        monkeypatch.setattr(yourself.sys, "platform", system)
+        reads.clear()
+        result = yourself.resource_facts(proc_root=_proc(tmp_path), cgroup_root=cg)
+        assert result["memory_limit_bytes"] is None and result["cpu_limit"] is None
+        assert result["memory_total_bytes"] == 2048 * 1024
+        assert reads == ["memory.max", "cpu.max"]
+
+
+def test_resources_v2_denied_never_falls_back(tmp_path, monkeypatch):
+    cg = tmp_path / "cg"
+    (cg / "memory").mkdir(parents=True)
+    (cg / "memory" / "memory.limit_in_bytes").write_text("1234")
+    (cg / "memory.max").write_text("1234")
+    (cg / "cpu.max").write_text("50000 100000")
+    original = Path.open
+
+    def denied(path, *args, **kwargs):
+        if path == cg / "memory.max":
+            raise PermissionError("private")
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", denied)
+    result = yourself.resource_facts(proc_root=_proc(tmp_path), cgroup_root=cg)
+    assert result["memory_limit_bytes"] is None and result["cpu_limit"] == 0.5
+    assert "private" not in str(result)
+
+
 def test_missing_sources_are_none(tmp_path):
     res = yourself.resource_facts(proc_root=tmp_path, cgroup_root=tmp_path)
     assert res["memory_total_bytes"] is None and res["load"] is None and res["cpu_limit"] is None
