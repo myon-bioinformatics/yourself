@@ -296,6 +296,39 @@ def test_missing_sources_are_none(tmp_path):
     assert res["memory_total_bytes"] is None and res["load"] is None and res["cpu_limit"] is None
 
 
+
+@pytest.mark.parametrize("meminfo,limit,expected", [
+    ("MemTotal: 1048576 kB\n", None,
+     "unobserved available of 1.0 GiB (cgroup limit unobserved or unlimited, swap unobserved)"),
+    ("MemTotal: 0 kB\nMemAvailable: 0 kB\nSwapTotal: 0 kB\n", 0,
+     "0.0 GiB available of 0.0 GiB (cgroup limit 0.0 GiB, swap 0.0 GiB)"),
+    ("MemTotal: malformed\nMemAvailable: 0 kB\n", None,
+     "0.0 GiB available of unobserved (cgroup limit unobserved or unlimited, swap unobserved)"),
+])
+def test_resource_text_preserves_missing_and_zero(tmp_path, monkeypatch, meminfo, limit, expected):
+    proc = _proc(tmp_path)
+    (proc / "meminfo").write_text(meminfo, encoding="ascii")
+    cg = tmp_path / "cg"
+    cg.mkdir()
+    if limit is not None:
+        (cg / "memory.max").write_text(str(limit), encoding="ascii")
+    res = yourself.resource_facts(proc_root=proc, cgroup_root=cg)
+    facts = yourself.collect()
+    facts["resources"] = res
+    monkeypatch.setattr(yourself, "resource_facts",
+                        lambda **kwargs: pytest.fail("renderer reobserved resources"))
+    # A synthetic zero is a numeric observation, not the unlimited sentinel.
+    for value in (None, 0):
+        res["open_files_limit"] = value
+        res["cpu_limit"] = value
+        rows = _lines(yourself.to_text(facts))
+        assert rows["memory"] == expected
+        label = "unobserved or unlimited" if value is None else "0"
+        assert rows["open_files_limit"] == label
+        assert rows["cpus"].endswith("cgroup limit " + label + ")")
+
+
+
 def test_clock_facts_single_instant_and_session_reuse(monkeypatch):
     import datetime
 
