@@ -469,14 +469,23 @@ def test_fixed_version_argv_and_no_output_leak(monkeypatch, output, code, status
     assert '/trusted' not in json.dumps(rows)
 
 
-def test_node_v_prefixed_version_is_normalized(monkeypatch):
+@pytest.mark.parametrize('stdout,stderr,code,status,version', [
+    (b'v22.14.0\n', b'', 0, 'measured', '22.14.0'),
+    (b'v22.14.0\r\n', b'warning 9.8.7', 0, 'measured', '22.14.0'),
+    (b'', b'v22.14.0\n', 0, 'unrecognized_version', None),
+    (b'error: expected 22.14.0', b'', 0, 'unrecognized_version', None),
+    (b'v22.14.0\nextra output', b'', 0, 'unrecognized_version', None),
+    (b'v22.14.0\n', b'', 1, 'nonzero_exit', None),
+    (b'v22.14.0' + b' ' * 8192, b'', 0, 'unrecognized_version', None),
+])
+def test_node_v_prefixed_version_is_normalized(monkeypatch, stdout, stderr, code, status, version):
     monkeypatch.setattr(yourself.shutil, 'which', lambda name: '/trusted/node')
     def run(argv, **kwargs):
         assert argv == ['/trusted/node', '--version']
-        return SimpleNamespace(stdout=b'v22.14.0\\n', stderr=b'', returncode=0)
+        return SimpleNamespace(stdout=stdout, stderr=stderr, returncode=code)
     monkeypatch.setattr(yourself.subprocess, 'run', run)
     assert yourself.command_inventory(['node'], versions=True) == [
-        {'name': 'node', 'available': True, 'version': '22.14.0', 'status': 'measured'}]
+        {'name': 'node', 'available': True, 'version': version, 'status': status}]
 
 
 @pytest.mark.parametrize('exception,status', [
