@@ -214,6 +214,35 @@ def test_resources_invalid_meminfo_is_unobserved(tmp_path, monkeypatch, raw, exp
     assert reads == [proc / "meminfo"]
 
 
+@pytest.mark.parametrize("raw,expected", [
+    ("0.50 0.25 0.10 1/90 123", ["0.50", "0.25", "0.10"]),
+    ("0.00 0.00 0.00 1/90 123", ["0.00", "0.00", "0.00"]),
+    ("1 2.5 3.0", ["1", "2.5", "3.0"]),
+    ("", None), ("0.50 0.25", None),
+    ("nan 0.25 0.10", None), ("0.50 inf 0.10", None),
+    ("0.50 0.25 -0.10", None), ("0.50 0.25 ９.10", None),
+    ("0.50 0.25 1e9999", None), ("0.50 0.25 garbage", None),
+    ("0.50 0.25 " + "9" * 5000, None),
+])
+def test_resources_invalid_loadavg_is_unobserved(tmp_path, monkeypatch, raw, expected):
+    proc = _proc(tmp_path)
+    (proc / "loadavg").write_text(raw, encoding="utf-8")
+    original = Path.open
+    reads = []
+
+    def observed(path, *args, **kwargs):
+        if path == proc / "loadavg":
+            reads.append(path)
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", observed)
+    result = yourself.resource_facts(proc_root=proc, cgroup_root=tmp_path / "cg")
+    assert result["load"] == expected
+    assert result["memory_total_bytes"] == 2048 * 1024
+    assert result["uptime_seconds"] == 90061
+    assert reads == [proc / "loadavg"]
+
+
 def test_resources_cgroup_v1_and_unlimited(tmp_path):
     cg = tmp_path / "cg"
     (cg / "memory").mkdir(parents=True)
