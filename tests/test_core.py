@@ -488,6 +488,32 @@ def test_node_v_prefixed_version_is_normalized(monkeypatch, stdout, stderr, code
         {'name': 'node', 'available': True, 'version': version, 'status': status}]
 
 
+@pytest.mark.parametrize('stdout,stderr,code,status,version,merge_tree', [
+    (b'git version 2.47.1\n', b'', 0, 'measured', '2.47.1', True),
+    (b'git version 2.37.9\n', b'', 0, 'measured', '2.37.9', False),
+    (b'git version 2.56.1.windows.2\r\n', b'', 0, 'measured', '2.56.1', True),
+    (b'git version 2.39.5 (Apple Git-154)\n', b'', 0, 'measured', '2.39.5', True),
+    (b'error: expected 9.8.7', b'', 0, 'unrecognized_version', None, None),
+    (b'', b'git version 9.8.7', 0, 'unrecognized_version', None, None),
+    (b'git version 2.47.1 diagnostic 9.8.7', b'', 0, 'unrecognized_version', None, None),
+    (b'git version 2.47.1' + b' ' * 8192, b'', 0, 'unrecognized_version', None, None),
+    (b'warning 9.8.7\ngit version 2.47.1', b'', 0, 'unrecognized_version', None, None),
+    (b'git version 2.47.1', b'', 1, 'nonzero_exit', None, None),
+])
+def test_git_version_evidence_and_capability(monkeypatch, stdout, stderr, code, status, version, merge_tree):
+    monkeypatch.setattr(yourself.shutil, 'which', lambda name: '/trusted/git')
+    calls = []
+    def run(argv, **kwargs):
+        calls.append(argv)
+        return SimpleNamespace(stdout=stdout, stderr=stderr, returncode=code)
+    monkeypatch.setattr(yourself.subprocess, 'run', run)
+    row = yourself.command_inventory(['git', 'git'], versions=True)[0]
+    assert row == {'name': 'git', 'available': True, 'version': version, 'status': status}
+    assert yourself._git_runtime_fact(row) == {
+        'version': version, 'status': status, 'merge_tree_write_tree': merge_tree}
+    assert calls == [['/trusted/git', '--version']]
+
+
 @pytest.mark.parametrize('exception,status', [
     (subprocess.TimeoutExpired(['git'], 1), 'timeout'), (PermissionError(), 'execution_error')])
 def test_probe_failures_preserved(monkeypatch, exception, status):
