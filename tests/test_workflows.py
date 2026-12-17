@@ -1,6 +1,6 @@
 """CI workflow, vendor lock and native pytest evidence contracts."""
 
-import json, os, shlex, shutil, subprocess, sys
+import json, os, re, shlex, shutil, subprocess, sys
 from pathlib import Path
 
 import pytest
@@ -29,14 +29,26 @@ def _workflow(name):
 # ── workflow matrices and the supported Python floor ──────────────────────────────────────────
 
 
+def _daily_routine_json(expression, *, matrix=False):
+    condition = r"github\.event_name == 'schedule' && github\.event\.schedule == '51 21 \* \* \*'"
+    choices = condition + r" && '([^']+)' \|\| '([^']+)'"
+    if matrix:
+        choices = r"fromJSON\(" + choices + r"\)"
+    match = re.fullmatch(r"\$\{\{ " + choices + r" \}\}", expression)
+    assert match is not None
+    return tuple(map(json.loads, match.groups()))
+
+
 def test_runtime_floor_is_python312_on_every_runner_os():
     workflow = _workflow('ci.yml')
     runtime = workflow['jobs']['runtime']
     assert runtime['runs-on'] == "${{ matrix.os }}"
-    assert runtime['strategy']['matrix'] == {
-        'os': ['ubuntu-latest', 'windows-latest', 'macos-latest'],
-        'python': ['3.12'],
-    }
+    matrix = runtime['strategy']['matrix']
+    assert matrix['python'] == ['3.12']
+    assert _daily_routine_json(matrix['os'], matrix=True) == (
+        ['ubuntu-latest', 'windows-latest', 'macos-latest'],
+        ['ubuntu-latest', 'windows-latest'],
+    )
     assert workflow['permissions'] == {'contents': 'read'}
     assert runtime['steps'][-1]['run'].splitlines() == [
         'python -S -m unittest discover -s tests -p test_core.py -v',
@@ -74,25 +86,25 @@ def test_runtime_and_lock_metadata_share_the_supported_floor():
 def test_ci_matrix_reports_and_documentation_stay_aligned():
     workflow = _workflow('ci.yml')
     matrix = workflow['jobs']['test']['strategy']['matrix']
-    assert matrix == {
-        'os': ['ubuntu-latest', 'windows-latest', 'macos-latest'],
-        'python': ['3.15'],
-    }
-    lanes = [
-        {'os': os_name, 'python': version}
-        for os_name in matrix['os'] for version in matrix['python']
-    ]
+    assert matrix['python'] == ['3.15']
+    scheduled_os, routine_os = _daily_routine_json(matrix['os'], matrix=True)
+    assert scheduled_os == ['macos-latest']
+    assert routine_os == ['ubuntu-latest', 'windows-latest']
+    assert workflow['jobs']['test']['if'] == "${{ !cancelled() && (needs.changes.outputs.product_changed == 'true' || (github.event_name == 'schedule' && github.event.schedule == '51 21 * * *')) }}"
     collector = workflow['jobs']['failure-identity']
     assert collector['needs'] == ['changes', 'resolve-vendor', 'test', 'actionlint']
-    assert collector['if'] == "${{ !cancelled() && (needs.changes.outputs.product_changed == 'true' || contains(needs.*.result, 'failure')) }}"
+    assert collector['if'] == "${{ !cancelled() && (needs.changes.outputs.product_changed == 'true' || (github.event_name == 'schedule' && github.event.schedule == '51 21 * * *') || contains(needs.*.result, 'failure')) }}"
     assert collector['with']['producer-failed'] == "${{ contains(needs.*.result, 'failure') }}"
     assert collector['permissions'] == {'contents': 'read', 'actions': 'read'}
-    reports = json.loads(collector['with']['expected-reports'])
-    assert reports == [
-        f"test-report-{lane['os']}-py{lane['python']}/junit.xml" for lane in lanes
-    ]
+    inventories = _daily_routine_json(collector['with']['expected-reports'])
+    for platforms, reports in zip((scheduled_os, routine_os), inventories, strict=True):
+        assert reports == [
+            f"test-report-{os_name}-py{version}/junit.xml"
+            for os_name in platforms for version in matrix['python']
+        ]
+    assert collector['with']['transport-artifacts'] == "${{ github.event_name != 'schedule' && needs.test.result != 'skipped' && '[\"runner-fingerprint-ubuntu-py3.15/runner-fingerprint.json\"]' || '[]' }}"
     readme = (ROOT / 'README.md').read_text(encoding='utf-8')
-    assert 'pytest with coverage runs on Python 3.15 on all three OSs.' in readme
+    assert 'The existing daily full schedule also runs Python 3.12 runtime and Python 3.15 coverage on macOS' in readme
     steps = workflow['jobs']['test']['steps']
     assert not any('runner_fingerprint_mutations.py' in s.get('run', '') for s in steps)
     receipt = next(s for s in steps if s.get('name') == 'Preserve runner fingerprint artifact')

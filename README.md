@@ -243,7 +243,7 @@ uv run pytest --cov=yourself --cov-branch --cov-report=term-missing --cov-fail-u
 | `tests/test_workflows.py` | CI workflows, vendor lock and native pytest evidence |
 | `tests/test_fleet.py` | shared fleet contracts through `vendor/fleet_check.py` |
 
-Tests cover host opt-in, no content reads, shallow counts/sorted sample bounds, symlinks, entry/root errors, Unicode/control-safe reports, JSON round-trip, CLI execution from another directory and independent vendoring. CI runs the `python -S` runtime suite on Python 3.12 on Linux, macOS and Windows, and pytest with coverage runs on Python 3.15 on all three OSs.
+Tests cover host opt-in, no content reads, shallow counts/sorted sample bounds, symlinks, entry/root errors, Unicode/control-safe reports, JSON round-trip, CLI execution from another directory and independent vendoring. CI runs the `python -S` runtime suite on Python 3.12 and pytest with coverage on Python 3.15 on Ubuntu and Windows for routine changes. The existing daily full schedule also runs Python 3.12 runtime and Python 3.15 coverage on macOS against the scheduled event SHA; the hourly AGENTS-only check does not run either suite.
 
 ## Compact environment diagnosis (0.2)
 

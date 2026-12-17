@@ -86,7 +86,9 @@ jobs:
           retention-days: 14
 
   test:
-    if: needs.changes.outputs.product_changed == 'true'
+    # The daily Mac lane checks the scheduled event SHA, as does runtime;
+    # it does not claim to test a distinct follow-main candidate.
+    if: ${{ !cancelled() && (needs.changes.outputs.product_changed == 'true' || (github.event_name == 'schedule' && github.event.schedule == '51 21 * * *')) }}
     # ⏱ independent of resolve-vendor: recreate leaves the checked-in bytes unchanged, so this job
     # verifies its own checkout offline. Both start after changes; failure-identity waits for both.
     needs: changes
@@ -96,7 +98,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: ${{ fromJSON(github.event_name == 'schedule' && github.event.schedule == '51 21 * * *' && '["macos-latest"]' || '["ubuntu-latest","windows-latest"]') }}
         python: ["3.15"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -180,7 +182,7 @@ jobs:
 
   failure-identity:
     needs: [changes, resolve-vendor, test, actionlint]
-    if: ${{ !cancelled() && (needs.changes.outputs.product_changed == 'true' || contains(needs.*.result, 'failure')) }}
+    if: ${{ !cancelled() && (needs.changes.outputs.product_changed == 'true' || (github.event_name == 'schedule' && github.event.schedule == '51 21 * * *') || contains(needs.*.result, 'failure')) }}
     permissions:
       contents: read
       actions: read
@@ -188,9 +190,9 @@ jobs:
     with:
       producer-failed: ${{ contains(needs.*.result, 'failure') }}
       commit-sha: ${{ github.event.pull_request.head.sha || github.sha }}
-      expected-reports: '["test-report-ubuntu-latest-py3.15/junit.xml","test-report-windows-latest-py3.15/junit.xml","test-report-macos-latest-py3.15/junit.xml"]'
+      expected-reports: ${{ github.event_name == 'schedule' && github.event.schedule == '51 21 * * *' && '["test-report-macos-latest-py3.15/junit.xml"]' || '["test-report-ubuntu-latest-py3.15/junit.xml","test-report-windows-latest-py3.15/junit.xml"]' }}
       artifact-pattern: "test-report-*"
-      transport-artifacts: ${{ needs.test.result != 'skipped' && '["runner-fingerprint-ubuntu-py3.15/runner-fingerprint.json"]' || '[]' }}
+      transport-artifacts: ${{ github.event_name != 'schedule' && needs.test.result != 'skipped' && '["runner-fingerprint-ubuntu-py3.15/runner-fingerprint.json"]' || '[]' }}
       output-artifact: "failure-identity"
 
   actionlint:
@@ -209,7 +211,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: ${{ fromJSON(github.event_name == 'schedule' && github.event.schedule == '51 21 * * *' && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest","windows-latest"]') }}
         python: ["3.12"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
