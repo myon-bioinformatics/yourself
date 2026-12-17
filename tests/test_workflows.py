@@ -179,10 +179,11 @@ def test_public_vendor_ci_updates_without_repository_writes():
     # ⏱ test starts with resolve-vendor instead of waiting for it: it reads no output or artifact of it
     assert jobs['test']['needs'] == 'changes'
     assert 'needs.resolve-vendor' not in json.dumps(jobs['test'])
-    assert jobs['resolve-vendor']['if'] == jobs['test']['if']
+    # The ordinary scope still starts both jobs; daily Mac verifies its checked-in lock independently.
+    assert jobs['resolve-vendor']['if'] == "needs.changes.outputs.product_changed == 'true'"
     assert {'resolve-vendor', 'test'} <= set(jobs['failure-identity']['needs'])
     assert jobs['resolve-vendor']['needs'] == 'changes'
-    assert jobs['test']['if'] == "needs.changes.outputs.product_changed == 'true'"
+    assert jobs['test']['if'] == "${{ !cancelled() && (needs.changes.outputs.product_changed == 'true' || (github.event_name == 'schedule' && github.event.schedule == '51 21 * * *')) }}"
     assert not any('vendor_sync.py promote' in s.get('run', '') for steps in (resolve, test) for s in steps)
     assert not any('vendor_sync.py update' in s.get('run', '') for steps in (resolve, test) for s in steps)
     assert [s['run'] for s in resolve if 'vendor_sync.py' in s.get('run', '')] == [
