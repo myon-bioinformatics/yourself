@@ -6,6 +6,8 @@ Single-file, standard-library Python tool for read-only inspection of host, OS, 
 
 📘 [利用ガイド / Usage guide](https://myon-bioinformatics.github.io/yourself/) (GitHub Pages)
 
+[Performance evidence](#bounded-directory-sample-insertion)
+
 ## Concept overview
 
 ![Host and optional directory facts pass through read-only collection and diagnosis to text, Markdown, or JSON reports.](docs/images/repository-concept.png)
@@ -435,3 +437,47 @@ unavailable), and `offset_minutes`. The values describe the same second.
 `session_facts()` reuses this observation. Format the timestamp or feed it
 to a timeline/clock renderer in the caller; no additional scheduler or
 display state is supplied.
+
+## Bounded directory sample insertion
+
+Directory observations still count every immediate entry without following
+symlinks or reading file content. The bounded sorted name sample now inserts only
+eligible names with bisect rather than sorting the whole sample for every entry.
+Counting/error handling, Unicode name ordering and sample-size validation remain
+unchanged. No platform-specific lookup, dependency or public API change.
+
+```sh
+uv run pytest -q
+python -S -m scripts.benchmark_directory_sample
+```
+
+The added regression uses fake scandir entries with shuffled ASCII/Unicode names
+and limits 0/1/10/100/300, comparing with a complete sorted-name oracle. No actual
+machine paths or OS-specific installations are observed by that test.
+
+Isolated sampling on 10000 seeded shuffled names, CPython 3.12.14/Linux, one warmup
+plus seven alternating timing samples: limit 10 median 2.075→0.758 ms; limit 1000
+94.933→2.605 ms. Raw samples in the TOON below. This excludes
+filesystem/stat costs and does not measure complete directory observation speed,
+memory, build time or CI duration. Both algorithms keep bounded sample storage.
+
+~~~toon performance-evidence
+python: "3.12.14 (main, Aug 25 2026, 14:00:49) [Clang 22.1.3 ]"
+seed: 20261104
+names: 10000
+records[2]:
+  - limit: 10
+    samples_ns:
+      baseline[7]: 2712526,2930625,2074535,2111020,1958260,2024459,1885460
+      insertion[7]: 720545,887987,769359,760515,730400,758452,662478
+    median_ns:
+      baseline: 2074535
+      insertion: 758452
+  - limit: 1000
+    samples_ns:
+      baseline[7]: 92571353,72052394,93621145,125011899,130047745,106038630,94933362
+      insertion[7]: 3122855,2208597,2503891,2605124,2788160,2875352,2442570
+    median_ns:
+      baseline: 94933362
+      insertion: 2605124
+~~~
