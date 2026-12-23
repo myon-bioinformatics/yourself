@@ -5,6 +5,7 @@ htmlcov/
 .venv/
 reports/
 .vendor-sync-tools/
+build/
 
 # --- common ignores (shared) ---
 *.py[cod]

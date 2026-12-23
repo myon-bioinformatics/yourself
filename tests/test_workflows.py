@@ -213,6 +213,70 @@ def test_public_vendor_ci_updates_without_repository_writes():
     assert not any(word in text for word in ('VENDOR_UPDATE_TOKEN', 'VENDOR_UPDATES_ENABLED', 'GH_TOKEN', 'git push', 'git commit', 'gh pr', 'continue-on-error'))
 
 
+def _assert_sentinel_gate(text):
+    # 🐺 Err-o-RoadRunner watches the Linux suite run; 🎭 NagoyAction gates the declared propositions on its observation.
+    import yaml
+    job = yaml.load(text, Loader=yaml.BaseLoader)['jobs']['test']
+    steps = job['steps']
+    deps, facts = 'build/sentinel-deps', 'build/sentinel/sentinel-facts.json'
+    suite = ('python -m pytest -p vendor.xprobe_pytest --xprobe-jsonl=reports/pytest-events.jsonl'
+             ' --xprobe-repository=myon-bioinformatics/yourself --cov=yourself --cov-branch --cov-report=term-missing'
+             ' --cov-fail-under=90 --junitxml=reports/junit.xml')
+    observed = "${{ !cancelled() && hashFiles('build/sentinel/sentinel-facts.json') != '' }}"
+    run = next(i for i, s in enumerate(steps) if s.get('name') == 'Test with branch coverage')
+    # Linux only (/proc facts are unknown elsewhere); default --exit-mode child: the step's exit code is pytest's.
+    assert steps[run]['run'] == (
+        "${{ matrix.os == 'ubuntu-latest' && 'python -S " + deps + "/erroroadrunner/erroroadrunner.py run --timeout 300 --summary"
+        " --junit reports/junit.xml --report-json build/sentinel/sentinel.json --facts-json " + facts +
+        ' --require "finishes=timed_out == false" --require "not_hung=hung == false"'
+        ' --expect "keeps_talking=longest_silence_seconds < 120" --\' || \'\' }} ' + suite)
+    assert steps[run]['env'] == {'FAILURE_EVIDENCE_DIR': 'controlled-failure'} and 'if' not in steps[run] and 'shell' not in steps[run]
+    gate, keep, report = steps[run + 1:run + 4]
+    assert set(gate) == {'name', 'if', 'run'} and gate['if'] == observed
+    assert gate['run'] == (
+        f'python -S {deps}/nagoyaction/nagoyaction.py role-report {facts} --observation run={facts}'
+        ' --scope "${{ github.run_id }}/attempt-${{ github.run_attempt }}/${{ matrix.os }}-py${{ matrix.python }}"'
+        f' --onto-source {deps}/onto/onto.py --pyth-source {deps}/pythdragoras/pythlib/conditions.py'
+        f' --saka-source {deps}/sakanalytics/sakalib/metrics.py --report build/sentinel/role-report.json')
+    # Not test-report-*: the collector's expected reports and artifact pattern stay exact.
+    assert keep['uses'].startswith('actions/upload-artifact@') and keep['if'] == observed
+    assert keep['with'] == {'name': 'sentinel-${{ matrix.os }}-py${{ matrix.python }}', 'path': 'build/sentinel/',
+                            'if-no-files-found': 'error', 'retention-days': '14'}
+    assert report['name'] == 'Preserve test report (including failed tests)' and report['if'] == 'always()'
+    assert report['with']['name'] == 'test-report-${{ matrix.os }}-py${{ matrix.python }}' and report['with']['path'] == 'reports/'
+    providers = {s['with']['repository']: s for s in steps[:run] if s.get('with', {}).get('path', '').startswith(deps + '/')}
+    assert sorted(providers) == [f'myon-bioinformatics/{name}' for name in (
+        'Err-o-RoadRunner', 'NagoyAction', 'ONTO', 'PythDRagoras', 'SakAnalytics')]
+    for step in providers.values():  # 🔁 own sources follow main; only the files the two commands load
+        assert step['if'] == "matrix.os == 'ubuntu-latest'" and step['with']['ref'] == 'main'
+        assert step['with']['persist-credentials'] == 'false' and step['with']['sparse-checkout-cone-mode'] == 'false'
+        assert step['with']['sparse-checkout'].strip()
+    assert job['timeout-minutes'] == '10'
+
+
+def test_linux_suite_runs_under_the_sentinel_and_its_propositions_gate_the_job():
+    text = (ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8')
+    _assert_sentinel_gate(text)
+    assert 'build/' in (ROOT / '.gitignore').read_text(encoding='utf-8').splitlines()
+    assert _workflow('ci.yml')['jobs']['failure-identity']['with']['artifact-pattern'] == 'test-report-*'
+    gate_if = ("      - name: Gate the suite observation on its declared propositions\n"
+               "        if: ${{ !cancelled() && hashFiles('build/sentinel/sentinel-facts.json') != '' }}")
+    for old, new in (
+            (' --require "not_hung=hung == false"', ''),
+            ('run --timeout 300 --summary', 'run --timeout 300 --summary --exit-mode signal'),
+            ("matrix.os == 'ubuntu-latest' && 'python -S", "matrix.os != 'macos-latest' && 'python -S"),
+            (gate_if, gate_if + "\n        continue-on-error: true"),
+            ('--observation run=build/sentinel/sentinel-facts.json', '--observation run=build/other.json'),
+            ('name: sentinel-${{ matrix.os }}', 'name: test-report-sentinel-${{ matrix.os }}'),
+            ('path: build/sentinel/\n', 'path: reports/\n'),
+            ('--cov-fail-under=90 --junitxml=reports/junit.xml\n', '--cov-fail-under=90 --junitxml=reports/junit.xml || true\n'),
+            ('repository: myon-bioinformatics/PythDRagoras\n          ref: main', 'repository: myon-bioinformatics/PythDRagoras\n          ref: v1')):
+        mutated = text.replace(old, new)
+        assert mutated != text, old
+        with pytest.raises(AssertionError):
+            _assert_sentinel_gate(mutated)
+
+
 def test_git_checkout_retains_locked_bytes_with_autocrlf(tmp_path):
     # Exercise Windows-style checkout conversion, particularly LICENSE files.
     subprocess.run(['git', 'init', str(tmp_path)], check=True, capture_output=True)
