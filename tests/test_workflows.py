@@ -45,10 +45,9 @@ def test_runtime_floor_is_python312_on_every_runner_os():
     assert runtime['runs-on'] == "${{ matrix.os }}"
     matrix = runtime['strategy']['matrix']
     assert matrix['python'] == ['3.12']
-    assert _daily_routine_json(matrix['os'], matrix=True) == (
-        ['ubuntu-latest', 'windows-latest', 'macos-latest'],
-        ['ubuntu-latest', 'windows-latest'],
-    )
+    assert matrix['os'] == ['ubuntu-latest', 'windows-latest', 'macos-latest']
+    # 🗓 the older-Python lanes are daily only; pushes rely on pytest 3.15 and the 3.12 SHA comparison
+    assert runtime['if'] == workflow['jobs']['tls-release-check']['if'] == "github.event.schedule == '51 21 * * *'"
     assert workflow['permissions'] == {'contents': 'read'}
     assert runtime['steps'][-1]['run'].splitlines() == [
         'python -S -m unittest discover -s tests -p test_core.py -v',
@@ -104,7 +103,7 @@ def test_ci_matrix_reports_and_documentation_stay_aligned():
         ]
     assert collector['with']['transport-artifacts'] == "${{ github.event_name != 'schedule' && needs.test.result != 'skipped' && '[\"runner-fingerprint-ubuntu-py3.15/runner-fingerprint.json\"]' || '[]' }}"
     readme = (ROOT / 'README.md').read_text(encoding='utf-8')
-    assert 'The existing daily full schedule also runs Python 3.12 runtime and Python 3.15 coverage on macOS' in readme
+    assert 'The daily full schedule runs the Python 3.12 runtime and TLS lanes and Python 3.15 coverage on macOS' in readme
     steps = workflow['jobs']['test']['steps']
     assert not any('runner_fingerprint_mutations.py' in s.get('run', '') for s in steps)
     receipt = next(s for s in steps if s.get('name') == 'Preserve runner fingerprint artifact')

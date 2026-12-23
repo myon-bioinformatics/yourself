@@ -169,7 +169,7 @@ python yourself.py --runner-env --runner-env-github-summary           # append t
 
 Each invocation records a fresh UTC observation timestamp and allowlisted GitHub repository, run ID, run attempt, job and event SHA. These distinguish retries and historical artifacts; event SHA is not checkout HEAD, and job name alone does not identify a matrix shard. Consumers must collect on the same executing job, preserve matrix/checkout identity separately, and reject evidence from a different run or attempt rather than reusing old observations.
 
-It records GitHub Actions env vars (`RUNNER_OS`, `ImageOS`, `ImageVersion`, tool-cache paths), optional `imagedata.json` (object or GitHub’s array form), OS identity (`/etc/os-release` or platform-specific), kernel/Python, a cloud guess from DMI + `/var/lib/waagent`, a `dpkg-query` package count and SHA-256 (full list only when `--runner-env-dpkg-list` is set), and tool-cache directory versions. DMI values are used only internally; output contains fixed provider labels, never raw identifiers. Object-form imagedata exposes only string-valued image, ImageOS, and ImageVersion fields. Reads stop at 2 MiB plus one overflow byte. Every probe fails soft; missing data is recorded with a reason. Instance metadata is **not** fetched unless `--runner-env-imds` is set; then `urllib.request` is used with an empty proxy map, ~1 s timeout, and only allowlisted compute fields (`osType`, `location`, `vmSize`, `sku`, `offer`, `version`)—never subscription, resource group, VM id, name, or tags. Default `python yourself.py` output is unchanged without `--runner-env`. CI on `ubuntu-latest` / Python 3.12 uploads `runner-fingerprint.json` as an artifact.
+It records GitHub Actions env vars (`RUNNER_OS`, `ImageOS`, `ImageVersion`, tool-cache paths), optional `imagedata.json` (object or GitHub’s array form), OS identity (`/etc/os-release` or platform-specific), kernel/Python, a cloud guess from DMI + `/var/lib/waagent`, a `dpkg-query` package count and SHA-256 (full list only when `--runner-env-dpkg-list` is set), and tool-cache directory versions. DMI values are used only internally; output contains fixed provider labels, never raw identifiers. Object-form imagedata exposes only string-valued image, ImageOS, and ImageVersion fields. Reads stop at 2 MiB plus one overflow byte. Every probe fails soft; missing data is recorded with a reason. Instance metadata is **not** fetched unless `--runner-env-imds` is set; then `urllib.request` is used with an empty proxy map, ~1 s timeout, and only allowlisted compute fields (`osType`, `location`, `vmSize`, `sku`, `offer`, `version`)—never subscription, resource group, VM id, name, or tags. Default `python yourself.py` output is unchanged without `--runner-env`. CI on `ubuntu-latest` / Python 3.15 uploads `runner-fingerprint.json` as an artifact.
 
 ```sh
 python scripts/runner_fingerprint_mutations.py
@@ -245,7 +245,7 @@ uv run pytest --cov=yourself --cov-branch --cov-report=term-missing --cov-fail-u
 | `tests/test_workflows.py` | CI workflows, vendor lock and native pytest evidence |
 | `tests/test_fleet.py` | shared fleet contracts through `vendor/fleet_check.py` |
 
-Tests cover host opt-in, no content reads, shallow counts/sorted sample bounds, symlinks, entry/root errors, Unicode/control-safe reports, JSON round-trip, CLI execution from another directory and independent vendoring. CI runs the `python -S` runtime suite on Python 3.12 and pytest with coverage on Python 3.15 on Ubuntu and Windows for routine changes. The existing daily full schedule also runs Python 3.12 runtime and Python 3.15 coverage on macOS against the scheduled event SHA; the hourly AGENTS-only check does not run either suite.
+Tests cover host opt-in, no content reads, shallow counts/sorted sample bounds, symlinks, entry/root errors, Unicode/control-safe reports, JSON round-trip, CLI execution from another directory and independent vendoring. CI runs pytest with coverage on Python 3.15 on Ubuntu and Windows for routine changes, and confirms Python 3.12 by SHA comparison. The daily full schedule runs the Python 3.12 runtime and TLS lanes and Python 3.15 coverage on macOS against the scheduled event SHA; the hourly AGENTS-only check does not run either suite.
 
 ## Compact environment diagnosis (0.2)
 
@@ -335,7 +335,7 @@ No contributor package becomes a runtime dependency.
 This policy change is limited to this repository; it does not update consumers'
 vendored copies or interpreter configuration automatically.
 
-The `runtime-compatibility` CI workflow exercises behavior with `python -S` and
+The daily `runtime` CI job exercises behavior with `python -S` and
 no site-packages (no pytest install), including the Linux `diagnose()` and direct
 CLI paths with fake OS-release data, package metadata and tool discovery.
 The regression rejects tool execution and real file reads. The main `CI` workflow runs locked
@@ -348,7 +348,7 @@ On pull requests the comparison runs when its source, fixture, or workflow
 changes, or when the diff is unavailable.
 
 ```sh
-# Stdlib runtime floor (matches CI runtime-compatibility lane)
+# Stdlib runtime floor (matches the daily CI runtime lane)
 uv python install 3.12
 uv run --python 3.12 --no-sync python -S -m unittest discover -s tests -p test_core.py -v
 

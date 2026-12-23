@@ -223,14 +223,16 @@ jobs:
     with:
       enforce-rfp: true
 
+  # 🗓 older-Python lanes run on the daily schedule only; pushes and PRs are covered by
+  # pytest on 3.15 (which includes test_tls_sequence.py) and the 3.12 SHA comparison above.
   runtime:
-    if: github.event.schedule != '51 0-20,22-23 * * *'
+    if: github.event.schedule == '51 21 * * *'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(github.event_name == 'schedule' && github.event.schedule == '51 21 * * *' && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest","windows-latest"]') }}
+        os: ["ubuntu-latest", "windows-latest", "macos-latest"]
         python: ["3.12"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -249,7 +251,7 @@ jobs:
         run: python -S -m unittest discover -s tests -p test_core.py -v
 
   tls-release-check:
-    if: github.event.schedule != '51 0-20,22-23 * * *'
+    if: github.event.schedule == '51 21 * * *'
     name: TLS diagnosis (Python ${{ matrix.python }})
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -264,9 +266,7 @@ jobs:
         with:
           version: latest
           python-version: "${{ matrix.python }}"
-      # Now: establish the 3.12 and 3.15 baseline. After the planned
-      # 2026-12-08 release: repeat on the installed final 3.15.3 or newer.
-      # https://github.com/python/cpython/pull/162961
+      # Daily: compare 3.12 with the installed 3.15 release. https://github.com/python/cpython/pull/162961
       # http.cookies and IMAP STARTTLS have no consumer in yourself.reach().
       - name: Report OpenSSL version
         run: openssl version
