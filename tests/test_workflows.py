@@ -231,26 +231,23 @@ def _assert_sentinel_gate(text):
         ' --require "finishes=timed_out == false" --require "not_hung=hung == false"'
         ' --expect "keeps_talking=longest_silence_seconds < 120" --\' || \'\' }} ' + suite)
     assert steps[run]['env'] == {'FAILURE_EVIDENCE_DIR': 'controlled-failure'} and 'if' not in steps[run] and 'shell' not in steps[run]
-    gate, keep, report = steps[run + 1:run + 4]
-    assert set(gate) == {'name', 'if', 'run'} and gate['if'] == observed
-    assert gate['run'] == (
-        f'python -S {deps}/nagoyaction/nagoyaction.py role-report {facts} --observation run={facts}'
-        ' --scope "${{ github.run_id }}/attempt-${{ github.run_attempt }}/${{ matrix.os }}-py${{ matrix.python }}"'
-        f' --onto-source {deps}/onto/onto.py --pyth-source {deps}/pythdragoras/pythlib/conditions.py'
-        f' --saka-source {deps}/sakanalytics/sakalib/metrics.py --report build/sentinel/role-report.json')
-    # Not test-report-*: the collector's expected reports and artifact pattern stay exact.
-    assert keep['uses'].startswith('actions/upload-artifact@') and keep['if'] == observed
-    assert keep['with'] == {'name': 'sentinel-${{ matrix.os }}-py${{ matrix.python }}', 'path': 'build/sentinel/',
-                            'if-no-files-found': 'error', 'retention-days': '14'}
+    # 🤝 The parent's shared action runs the role-report and keeps the observation even when the gate fails; its own
+    # contents (provider files, gate arguments, upload settings) are fixed by the parent's tests. No path/observation
+    # override: its defaults are the build/sentinel-deps and build/sentinel the wrapped command uses above.
+    shared = 'myon-bioinformatics/myon-bioinformatics/.github/actions/sentinel@main'
+    gate, report = steps[run + 1:run + 3]
+    assert gate == {'name': 'Gate and preserve the suite observation', 'if': observed, 'uses': shared, 'with': {
+        'stage': 'gate',
+        'scope': '${{ github.run_id }}/attempt-${{ github.run_attempt }}/${{ matrix.os }}-py${{ matrix.python }}',
+        # Not test-report-*: the collector's expected reports and artifact pattern stay exact.
+        'artifact': 'sentinel-${{ matrix.os }}-py${{ matrix.python }}'}}
     assert report['name'] == 'Preserve test report (including failed tests)' and report['if'] == 'always()'
     assert report['with']['name'] == 'test-report-${{ matrix.os }}-py${{ matrix.python }}' and report['with']['path'] == 'reports/'
-    providers = {s['with']['repository']: s for s in steps[:run] if s.get('with', {}).get('path', '').startswith(deps + '/')}
-    assert sorted(providers) == [f'myon-bioinformatics/{name}' for name in (
-        'Err-o-RoadRunner', 'NagoyAction', 'ONTO', 'PythDRagoras', 'SakAnalytics')]
-    for step in providers.values():  # 🔁 own sources follow main; only the files the two commands load
-        assert step['if'] == "matrix.os == 'ubuntu-latest'" and step['with']['ref'] == 'main'
-        assert step['with']['persist-credentials'] == 'false' and step['with']['sparse-checkout-cone-mode'] == 'false'
-        assert step['with']['sparse-checkout'].strip()
+    # 🔁 own sources follow main: one fetch, before the wrapped command, on the lane that is wrapped
+    assert [s for s in steps if s.get('uses', '').split('@')[0].endswith('/.github/actions/sentinel')] == [
+        {'name': 'Fetch the sentinel and its gate providers', 'if': "matrix.os == 'ubuntu-latest'", 'uses': shared,
+         'with': {'stage': 'fetch'}}, gate]
+    assert steps.index(gate) == run + 1 and any(s.get('with') == {'stage': 'fetch'} for s in steps[:run])
     assert job['timeout-minutes'] == '10'
 
 
@@ -259,18 +256,24 @@ def test_linux_suite_runs_under_the_sentinel_and_its_propositions_gate_the_job()
     _assert_sentinel_gate(text)
     assert 'build/' in (ROOT / '.gitignore').read_text(encoding='utf-8').splitlines()
     assert _workflow('ci.yml')['jobs']['failure-identity']['with']['artifact-pattern'] == 'test-report-*'
-    gate_if = ("      - name: Gate the suite observation on its declared propositions\n"
+    gate_if = ("      - name: Gate and preserve the suite observation\n"
                "        if: ${{ !cancelled() && hashFiles('build/sentinel/sentinel-facts.json') != '' }}")
+    fetch = ("        uses: myon-bioinformatics/myon-bioinformatics/.github/actions/sentinel@main\n"
+             "        with:\n          stage: fetch\n")
     for old, new in (
             (' --require "not_hung=hung == false"', ''),
             ('run --timeout 300 --summary', 'run --timeout 300 --summary --exit-mode signal'),
             ("matrix.os == 'ubuntu-latest' && 'python -S", "matrix.os != 'macos-latest' && 'python -S"),
             (gate_if, gate_if + "\n        continue-on-error: true"),
-            ('--observation run=build/sentinel/sentinel-facts.json', '--observation run=build/other.json'),
-            ('name: sentinel-${{ matrix.os }}', 'name: test-report-sentinel-${{ matrix.os }}'),
-            ('path: build/sentinel/\n', 'path: reports/\n'),
+            (gate_if, gate_if.replace('!cancelled() && ', '')),
+            ('          stage: gate\n', '          stage: gate\n          observation: build/other\n'),
+            ('          stage: gate\n', '          stage: fetch\n'),
+            ('artifact: sentinel-${{ matrix.os }}', 'artifact: test-report-sentinel-${{ matrix.os }}'),
+            ('/attempt-${{ github.run_attempt }}/', '/'),
             ('--cov-fail-under=90 --junitxml=reports/junit.xml\n', '--cov-fail-under=90 --junitxml=reports/junit.xml || true\n'),
-            ('repository: myon-bioinformatics/PythDRagoras\n          ref: main', 'repository: myon-bioinformatics/PythDRagoras\n          ref: v1')):
+            (fetch, fetch + "          path: build/elsewhere\n"),
+            (fetch, fetch.replace('@main', '@v1')),
+            ("        if: matrix.os == 'ubuntu-latest'\n" + fetch, fetch)):
         mutated = text.replace(old, new)
         assert mutated != text, old
         with pytest.raises(AssertionError):
