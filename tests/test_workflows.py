@@ -218,8 +218,10 @@ def _assert_sentinel_gate(text):
     job = yaml.load(text, Loader=yaml.BaseLoader)['jobs']['test']
     steps = job['steps']
     deps, facts = 'build/sentinel-deps', 'build/sentinel/sentinel-facts.json'
-    suite = ('python -m pytest -p vendor.xprobe_pytest --xprobe-jsonl=reports/pytest-events.jsonl'
-             ' --xprobe-repository=myon-bioinformatics/yourself --cov=yourself --cov-branch --cov-report=term-missing'
+    # 🧵 Windows runs pytest-xdist; the xprobe adapter is serial-only, so its JSONL stays on Linux and macOS.
+    suite = ("python -m pytest ${{ matrix.os == 'windows-latest' && '-n auto' || '-p vendor.xprobe_pytest"
+             " --xprobe-jsonl=reports/pytest-events.jsonl --xprobe-repository=myon-bioinformatics/yourself' }}"
+             ' --cov=yourself --cov-branch --cov-report=term-missing'
              ' --cov-fail-under=90 --junitxml=reports/junit.xml')
     observed = "${{ !cancelled() && hashFiles('build/sentinel/sentinel-facts.json') != '' }}"
     run = next(i for i, s in enumerate(steps) if s.get('name') == 'Test with branch coverage')

@@ -14,7 +14,7 @@ dependencies = []
 yourself = "yourself:main"
 
 [dependency-groups]
-dev = ["pytest>=8", "pytest-cov>=5", "PyYAML>=6"]
+dev = ["pytest>=8", "pytest-cov>=5", "pytest-xdist>=3.8", "PyYAML>=6"]  # 🧵 xdist: the Windows CI lane
 
 [project.scripts]
 yourself = "yourself:main"

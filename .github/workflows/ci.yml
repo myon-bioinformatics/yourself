@@ -154,10 +154,11 @@ jobs:
       - name: Test with branch coverage
         env:
           FAILURE_EVIDENCE_DIR: controlled-failure
+        # 🧵 Windows spreads the suite with pytest-xdist; the serial-only xprobe JSONL stays on Linux and macOS.
         # 🐺 On Linux a hang is stopped at 300 s, before the 10-minute job limit, with its last words kept; the exit code is pytest's.
         run: >-
           ${{ matrix.os == 'ubuntu-latest' && 'python -S build/sentinel-deps/erroroadrunner/erroroadrunner.py run --timeout 300 --summary --junit reports/junit.xml --report-json build/sentinel/sentinel.json --facts-json build/sentinel/sentinel-facts.json --require "finishes=timed_out == false" --require "not_hung=hung == false" --expect "keeps_talking=longest_silence_seconds < 120" --' || '' }}
-          python -m pytest -p vendor.xprobe_pytest --xprobe-jsonl=reports/pytest-events.jsonl --xprobe-repository=myon-bioinformatics/yourself --cov=yourself --cov-branch --cov-report=term-missing --cov-fail-under=90 --junitxml=reports/junit.xml
+          python -m pytest ${{ matrix.os == 'windows-latest' && '-n auto' || '-p vendor.xprobe_pytest --xprobe-jsonl=reports/pytest-events.jsonl --xprobe-repository=myon-bioinformatics/yourself' }} --cov=yourself --cov-branch --cov-report=term-missing --cov-fail-under=90 --junitxml=reports/junit.xml
       # 🎭 NagoyAction gates that observation on the propositions declared above; PythDRagoras judges each condition.
       # Not test-report-*: the collector's expected reports and artifact pattern stay as they are.
       - name: Gate and preserve the suite observation

@@ -44,7 +44,8 @@ observations match; unexpected outer failures still fail CI.
 
 CI writes `reports/pytest-events.jsonl` through the shared xprobe pytest adapter
 and preserves it with the JUnit report, including when tests fail. The
-Linux, macOS and Windows Python 3.15 jobs use the adapter. The runtime
+Linux and macOS Python 3.15 jobs use the adapter; the Windows job runs
+pytest-xdist (`-n auto`) instead, since the adapter is serial-only. The runtime
 `yourself.py` remains stdlib-only.
 
 For local runs, choose a fresh destination (existing evidence is never overwritten):
