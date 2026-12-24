@@ -1,0 +1,94 @@
+schema: pswb-page/1
+title: yourself 利用ガイド
+theme: modern
+description: ホスト・OS・ランタイムの事実を読み取り専用で観測し、トラブル対応や AI への文脈として貼れる形で出します。
+icon: ./icon.png
+favicon: ./favicon.png
+blocks[3]:
+  - type: badges
+    items[4]: 📄 単一ファイル,🧰 標準ライブラリのみ,🐍 Python 3.12+,👀 読み取り専用
+  - type: tabs
+    id: guide
+    tabs[2]:
+      - label: 🧩 機能一覧
+        blocks[3]:
+          - type: section
+            title: 📥 取得
+            blocks[2]{type,text}:
+              text,1 ファイルを置くだけで動きます（pip 不要）。
+              output,"curl -fsSLO https://raw.githubusercontent.com/myon-bioinformatics/yourself/main/yourself.py"
+          - type: section
+            title: ▶️ 実行
+            blocks[4]:
+              - type: card
+                title: 🖥️ 環境をひと目で
+                text: 引数なしで、OS・Python・ツール・ディスク・ネットワークを 1 行ずつ出します。
+                blocks[1]{type,text}:
+                  output,$ python yourself.py
+              - type: card
+                title: 🤏 最小
+                text: OS とランタイムだけ。 下の OS 名と Python の版は出力例です。自分の表示が違っても、それだけで失敗ではありません。相談に使うなら、今回調べたい違いが分かる行だけを選んで共有できます。
+                blocks[1]{type,text}:
+                  output,"$ python yourself.py --minimal\nos: Linux 6.18.44-fc-v378 x86_64\npython: CPython 3.13.18 64bit"
+              - type: card
+                title: 🧾 形式を選ぶ
+                text: text / markdown / json。
+                blocks[1]{type,text}:
+                  output,"$ python yourself.py --format json --minimal\n{\n  \"directory\": null,\n  \"host\": null,\n  \"os\": {\n    \"machine\": \"x86_64\",\n…"
+              - type: card
+                title: 🙈 ネットワークを省く
+                text: ホスト名・アドレス・経路・DNS を出しません。
+                blocks[1]{type,text}:
+                  output,$ python yourself.py --no-network
+          - type: section
+            title: 🐍 Python から呼ぶ
+            blocks[1]{type,text}:
+              output,python -c 'import yourself; print(yourself.collect())'
+      - label: 🔬 検証ガイド
+        blocks[1]:
+          - type: runbook
+            id: verify
+            books[2]:
+              - label: 🐍 python
+                intro: 🤖 のついた手順は CI で実際に動かし、出た結果をそのまま載せています。
+                runbook:
+                  key: yourself/python
+                  steps[4]:
+                    - id: get
+                      title: 📥 ファイルを置く
+                      command: "curl -fsSLO https://raw.githubusercontent.com/myon-bioinformatics/yourself/main/yourself.py"
+                      needs: 🌐 ネットワーク
+                    - id: minimal
+                      title: 🤏 最小
+                      command: python yourself.py --minimal
+                      run: true
+                    - id: json
+                      title: 🧾 形式を選ぶ
+                      command: python yourself.py --format json --minimal
+                      run: true
+                    - id: offline
+                      title: 🙈 ネットワークを省く
+                      command: python yourself.py --no-network
+                      run: true
+              - label: ⚡ uv
+                intro: uv があれば Python の版を気にせず動きます。
+                runbook:
+                  key: yourself/uv
+                  steps[2]:
+                    - id: get
+                      title: 📥 ファイルを置く
+                      command: "curl -fsSLO https://raw.githubusercontent.com/myon-bioinformatics/yourself/main/yourself.py"
+                      needs: 🌐 ネットワーク
+                    - id: minimal
+                      title: 🤏 最小
+                      command: uv run --no-project python yourself.py --minimal
+                      run: true
+  - type: section
+    title: 🔗 リンク
+    blocks[1]:
+      - type: links
+        items[4]{label,href}:
+          📦 リポジトリ,"https://github.com/myon-bioinformatics/yourself"
+          📖 README,"https://github.com/myon-bioinformatics/yourself#readme"
+          📄 yourself.py,"https://github.com/myon-bioinformatics/yourself/blob/main/yourself.py"
+          📐 設計,"https://github.com/myon-bioinformatics/yourself/blob/main/docs/design.md"
