@@ -399,9 +399,14 @@ CLI contract is unchanged.
 
 ## Focused test discovery
 
-See [standard-library discovery commands](docs/unittest-discovery.md) for
-validated `python -S -m unittest discover` recipes, filename/name filtering,
-and the boundary with the full pytest suite.
+Standard library only (`-S`, Python 3.12+), from the repository root; `-k` narrows to a test or class name:
+
+```sh
+python -S -m unittest discover -s tests -p test_core.py -v
+python -S -m unittest discover -s tests -p test_core.py -v -k DiagnoseRuntimeTests
+```
+
+`tests/test_core.py` is the file the daily `runtime` lane runs; its pytest-style tests stay with the full pytest suite. Flag meanings, "zero tests is not a pass" and the boundary with the full pytest suite: the parent's [standard-library discovery commands](https://github.com/myon-bioinformatics/myon-bioinformatics/blob/main/docs/unittest-discovery.md).
 
 
 ## uv: install the single-file command

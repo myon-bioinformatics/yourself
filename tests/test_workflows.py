@@ -400,6 +400,24 @@ def test_skip(): pass''', encoding='utf-8')
         assert 'private' not in compact
 
 
+def _isolated_observer(script, paths, sink):
+    """relocation_probe observer: run script on the placed copies of paths in an isolated cwd; keep its JSON in sink."""
+    def observe(workspace, placements):
+        cwd = workspace / "isolated-cwd"
+        cwd.mkdir()
+        env = {name: os.environ[name] for name in ("SYSTEMROOT", "WINDIR")
+               if name in os.environ}
+        env.update({name: str(cwd) for name in ("TMP", "TEMP", "TMPDIR")})
+        result = _cli_args.run_command_bytes(
+            _cli_args.Command((sys.executable, "-I", "-S", "-B", "-c", script,
+                               *(str(placements[path]) for path in paths))),
+            cwd=cwd, env=env, timeout=20, max_output_bytes=16384)
+        assert result.returncode == 0 and result.stderr == b"", result.stderr
+        sink.append(json.loads(result.stdout))
+        return result.stdout
+    return observe
+
+
 def test_single_git_observation_survives_source_and_private_name_relocation():
     # Synthetic Git inputs, actual copied CLI source, no host or network probes.
     source = ROOT / "yourself.py"
@@ -448,23 +466,9 @@ for version, status in (("2.37.1", "measured"), ("2.38.0", "measured"),
 print(json.dumps(observations, sort_keys=True))
 """
     observations = []
-
-    def observe(workspace, placements):
-        cwd = workspace / "isolated-cwd"
-        cwd.mkdir()
-        env = {name: os.environ[name] for name in ("SYSTEMROOT", "WINDIR")
-               if name in os.environ}
-        env.update({name: str(cwd) for name in ("TMP", "TEMP", "TMPDIR")})
-        result = _cli_args.run_command_bytes(
-            _cli_args.Command((sys.executable, "-I", "-S", "-B", "-c", script,
-                               str(placements["yourself.py"]))),
-            cwd=cwd, env=env, timeout=20, max_output_bytes=16384)
-        assert result.stderr == b""
-        observations.append(json.loads(result.stdout))
-        return result.stdout
-
     report = xprobe.relocation_probe(
-        ROOT, {"yourself.py": "moved/renamed_observer.py"}, observe=observe,
+        ROOT, {"yourself.py": "moved/renamed_observer.py"},
+        observe=_isolated_observer(script, ("yourself.py",), observations),
         python_renames={"yourself.py": {"_git_runtime_fact": "_git_runtime_fact_probe"}})
     assert report["status"] == "pass" and report["candidate_attempted"], report
     assert report["mutation_plan"]["relative_paths_changed"] == 1
@@ -516,22 +520,7 @@ print(json.dumps([(c["value"]["class"], c["value"]["test"], c["value"]["kind"])
                   for c in report["cases"]]))
 """
     observed = []
-
-    def observe(workspace, placements):
-        cwd = workspace / "isolated-cwd"
-        cwd.mkdir()
-        env = {name: os.environ[name] for name in ("SYSTEMROOT", "WINDIR")
-               if name in os.environ}
-        env.update({name: str(cwd) for name in ("TMP", "TEMP", "TMPDIR")})
-        result = _cli_args.run_command_bytes(
-            _cli_args.Command((sys.executable, "-I", "-S", "-B", "-c", script,
-                               *(str(placements[path]) for path in sources))),
-            cwd=cwd, env=env, timeout=20, max_output_bytes=16384)
-        assert result.returncode == 0 and result.stderr == b"", result.stderr
-        observed.append(json.loads(result.stdout))
-        return result.stdout
-
-    receipt = xprobe.relocation_probe(ROOT, sources, observe=observe)
+    receipt = xprobe.relocation_probe(ROOT, sources, observe=_isolated_observer(script, sources, observed))
     assert receipt["status"] == "pass" and receipt["candidate_attempted"], receipt
     assert receipt["mutation_plan"]["relative_paths_changed"] == 2
     assert observed == [[["sample", "broken", "failure"]]] * 2

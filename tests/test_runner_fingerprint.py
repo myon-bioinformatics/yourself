@@ -14,7 +14,10 @@ run_cli = load_vendored("yourself_cli_args", "vendor/cli_args.py").run_cli
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def _fake_imds_opener(payload, *, exc=None):
+def _fake_imds_opener(payload, *, exc=None, seen=None):
+    """An IMDS opener whose response reads payload (JSON-encoded unless already bytes); seen records the read size."""
+    body = payload if isinstance(payload, bytes) else json.dumps(payload).encode("utf-8")
+
     class Response:
         def __enter__(self):
             return self
@@ -23,7 +26,9 @@ def _fake_imds_opener(payload, *, exc=None):
             return False
 
         def read(self, size=-1):
-            return json.dumps(payload).encode("utf-8")
+            if seen is not None:
+                seen["size"] = size
+            return body
 
     class Opener:
         def open(self, request, timeout=1):
@@ -697,23 +702,7 @@ def test_imds_instance_url_pinned():
 
 def test_imds_read_capped_at_64k(monkeypatch):
     seen = {}
-
-    class Response:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
-            return False
-
-        def read(self, size=-1):
-            seen["size"] = size
-            return b"{}"
-
-    class Opener:
-        def open(self, request, timeout=1):
-            return Response()
-
-    monkeypatch.setattr(yourself, "_build_imds_opener", lambda: Opener())
+    monkeypatch.setattr(yourself, "_build_imds_opener", lambda: _fake_imds_opener(b"{}", seen=seen))
     yourself.runner_fingerprint(environ={}, root="/x", etc_root="/x", sys_root="/x", imds=True)
     assert seen["size"] == yourself._IMDS_READ_BYTES
 
@@ -754,21 +743,7 @@ def test_imds_opener_disables_proxy_and_redirects(monkeypatch):
 
 
 def test_imds_invalid_json_from_wire(monkeypatch):
-    class BadJsonOpener:
-        def open(self, request, timeout=1):
-            class Response:
-                def __enter__(self):
-                    return self
-
-                def __exit__(self, *args):
-                    return False
-
-                def read(self, size=-1):
-                    return b"{not-json"
-
-            return Response()
-
-    monkeypatch.setattr(yourself, "_build_imds_opener", lambda: BadJsonOpener())
+    monkeypatch.setattr(yourself, "_build_imds_opener", lambda: _fake_imds_opener(b"{not-json"))
     fp = yourself.runner_fingerprint(environ={}, root="/x", etc_root="/x", sys_root="/x", imds=True)
     assert fp["imds"]["reason"] == "invalid_json"
 
