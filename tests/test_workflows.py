@@ -333,7 +333,9 @@ def test_pass():
 def test_skip(): pass''', encoding='utf-8')
     destination = tmp_path / 'events.jsonl'
     env = build_env({'PYTHONPATH': str(ROOT), 'PYTEST_DISABLE_PLUGIN_AUTOLOAD': '1'})
-    env.pop('PYTEST_ADDOPTS', None)
+    for name in list(env):  # the controlled child is neither an xdist worker nor a coverage run
+        if name == 'PYTEST_ADDOPTS' or name.startswith(('PYTEST_XDIST_', 'COV_CORE_', 'COVERAGE_')):
+            env.pop(name)
     (tmp_path / "conftest.py").write_text(
         "from scripts.yourself_support import load_vendored\n"
         'load_vendored("yourself_xprobe_pytest", "vendor/xprobe_pytest.py")\n'
@@ -372,7 +374,7 @@ def test_skip(): pass''', encoding='utf-8')
     if evidence is not None:
         (evidence / 'receipt.json').write_text(
             json.dumps(receipt, sort_keys=True, indent=2) + '\n', encoding='utf-8')
-    assert result.returncode == receipt['exitstatus'] == 1
+    assert result.returncode == receipt['exitstatus'] == 1, (result.stdout, result.stderr)
     assert receipt['phase_counts'] == {
         'setup': {'passed': 6, 'skipped': 1, 'error': 1},
         'call': {'failed': 2, 'passed': 2, 'xfail': 1, 'xpass_strict': 1},
@@ -398,6 +400,24 @@ def test_skip(): pass''', encoding='utf-8')
             'private_parameter_one', 'private_parameter_two', 'private diagnostic',
             'private_stdout', 'private_stderr', 'private_setup', 'private teardown'))
         assert 'private' not in compact
+
+
+def _isolated_observer(script, paths, sink):
+    """relocation_probe observer: run script on the placed copies of paths in an isolated cwd; keep its JSON in sink."""
+    def observe(workspace, placements):
+        cwd = workspace / "isolated-cwd"
+        cwd.mkdir()
+        env = {name: os.environ[name] for name in ("SYSTEMROOT", "WINDIR")
+               if name in os.environ}
+        env.update({name: str(cwd) for name in ("TMP", "TEMP", "TMPDIR")})
+        result = _cli_args.run_command_bytes(
+            _cli_args.Command((sys.executable, "-I", "-S", "-B", "-c", script,
+                               *(str(placements[path]) for path in paths))),
+            cwd=cwd, env=env, timeout=20, max_output_bytes=16384)
+        assert result.returncode == 0 and result.stderr == b"", result.stderr
+        sink.append(json.loads(result.stdout))
+        return result.stdout
+    return observe
 
 
 def test_single_git_observation_survives_source_and_private_name_relocation():
@@ -448,23 +468,9 @@ for version, status in (("2.37.1", "measured"), ("2.38.0", "measured"),
 print(json.dumps(observations, sort_keys=True))
 """
     observations = []
-
-    def observe(workspace, placements):
-        cwd = workspace / "isolated-cwd"
-        cwd.mkdir()
-        env = {name: os.environ[name] for name in ("SYSTEMROOT", "WINDIR")
-               if name in os.environ}
-        env.update({name: str(cwd) for name in ("TMP", "TEMP", "TMPDIR")})
-        result = _cli_args.run_command_bytes(
-            _cli_args.Command((sys.executable, "-I", "-S", "-B", "-c", script,
-                               str(placements["yourself.py"]))),
-            cwd=cwd, env=env, timeout=20, max_output_bytes=16384)
-        assert result.stderr == b""
-        observations.append(json.loads(result.stdout))
-        return result.stdout
-
     report = xprobe.relocation_probe(
-        ROOT, {"yourself.py": "moved/renamed_observer.py"}, observe=observe,
+        ROOT, {"yourself.py": "moved/renamed_observer.py"},
+        observe=_isolated_observer(script, ("yourself.py",), observations),
         python_renames={"yourself.py": {"_git_runtime_fact": "_git_runtime_fact_probe"}})
     assert report["status"] == "pass" and report["candidate_attempted"], report
     assert report["mutation_plan"]["relative_paths_changed"] == 1
@@ -516,22 +522,7 @@ print(json.dumps([(c["value"]["class"], c["value"]["test"], c["value"]["kind"])
                   for c in report["cases"]]))
 """
     observed = []
-
-    def observe(workspace, placements):
-        cwd = workspace / "isolated-cwd"
-        cwd.mkdir()
-        env = {name: os.environ[name] for name in ("SYSTEMROOT", "WINDIR")
-               if name in os.environ}
-        env.update({name: str(cwd) for name in ("TMP", "TEMP", "TMPDIR")})
-        result = _cli_args.run_command_bytes(
-            _cli_args.Command((sys.executable, "-I", "-S", "-B", "-c", script,
-                               *(str(placements[path]) for path in sources))),
-            cwd=cwd, env=env, timeout=20, max_output_bytes=16384)
-        assert result.returncode == 0 and result.stderr == b"", result.stderr
-        observed.append(json.loads(result.stdout))
-        return result.stdout
-
-    receipt = xprobe.relocation_probe(ROOT, sources, observe=observe)
+    receipt = xprobe.relocation_probe(ROOT, sources, observe=_isolated_observer(script, sources, observed))
     assert receipt["status"] == "pass" and receipt["candidate_attempted"], receipt
     assert receipt["mutation_plan"]["relative_paths_changed"] == 2
     assert observed == [[["sample", "broken", "failure"]]] * 2
