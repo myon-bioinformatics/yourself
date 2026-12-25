@@ -333,7 +333,9 @@ def test_pass():
 def test_skip(): pass''', encoding='utf-8')
     destination = tmp_path / 'events.jsonl'
     env = build_env({'PYTHONPATH': str(ROOT), 'PYTEST_DISABLE_PLUGIN_AUTOLOAD': '1'})
-    env.pop('PYTEST_ADDOPTS', None)
+    for name in list(env):  # the controlled child is neither an xdist worker nor a coverage run
+        if name == 'PYTEST_ADDOPTS' or name.startswith(('PYTEST_XDIST_', 'COV_CORE_', 'COVERAGE_')):
+            env.pop(name)
     (tmp_path / "conftest.py").write_text(
         "from scripts.yourself_support import load_vendored\n"
         'load_vendored("yourself_xprobe_pytest", "vendor/xprobe_pytest.py")\n'
@@ -372,7 +374,7 @@ def test_skip(): pass''', encoding='utf-8')
     if evidence is not None:
         (evidence / 'receipt.json').write_text(
             json.dumps(receipt, sort_keys=True, indent=2) + '\n', encoding='utf-8')
-    assert result.returncode == receipt['exitstatus'] == 1
+    assert result.returncode == receipt['exitstatus'] == 1, (result.stdout, result.stderr)
     assert receipt['phase_counts'] == {
         'setup': {'passed': 6, 'skipped': 1, 'error': 1},
         'call': {'failed': 2, 'passed': 2, 'xfail': 1, 'xpass_strict': 1},
