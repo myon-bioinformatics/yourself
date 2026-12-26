@@ -1,7 +1,4 @@
 """Deterministic package metadata for CLI tests, including copied-file children."""
-import importlib.util
-import sys
-from pathlib import Path
 import pytest
 import yourself
 

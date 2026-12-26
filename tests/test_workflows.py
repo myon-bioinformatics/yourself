@@ -1,6 +1,6 @@
 """CI workflow, vendor lock and native pytest evidence contracts."""
 
-import json, os, re, shlex, shutil, subprocess, sys
+import json, os, re, shutil, subprocess, sys
 from pathlib import Path
 
 import pytest

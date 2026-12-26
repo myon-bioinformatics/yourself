@@ -2,7 +2,6 @@
 bounded metadata reads, runtime_facts and Python package counts.
 """
 
-import importlib.util
 import json, os, sys
 from pathlib import Path
 

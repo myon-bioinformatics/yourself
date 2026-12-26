@@ -1,9 +1,6 @@
 """Fleet contracts through the parent's shared checks (vendor/fleet_check.py): locks, pins, benchmark, Node entry."""
-import sys
-from pathlib import Path
 import unittest
 import json
-import os
 
 import pytest
 

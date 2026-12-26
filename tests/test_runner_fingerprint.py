@@ -1,4 +1,4 @@
-import hashlib, json, subprocess, sys, urllib.error, urllib.request
+import hashlib, json, subprocess, urllib.error, urllib.request
 from pathlib import Path; from types import SimpleNamespace
 
 import pytest
