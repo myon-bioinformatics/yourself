@@ -341,8 +341,11 @@ def test_skip(): pass''', encoding='utf-8')
         'load_vendored("yourself_xprobe_pytest", "vendor/xprobe_pytest.py")\n'
         'pytest_plugins = ["yourself_xprobe_pytest"]\n',
         encoding="utf-8")
+    # Anchor pytest's config and ancestor collection to this child's workspace.
+    config = tmp_path / 'pytest.ini'
+    config.write_text('[pytest]\n', encoding='utf-8')
     result = run_command(pytest_command([str(suite)], extra=[
-        '-c', os.devnull, '--rootdir=' + str(tmp_path),
+        '-c', str(config), '--rootdir=' + str(tmp_path), '--confcutdir=' + str(tmp_path),
         '--xprobe-jsonl=' + str(destination), '--xprobe-repository=myon-bioinformatics/yourself',
         '--xprobe-run-id=controlled-child',
         *(['--junitxml=' + str(tmp_path / 'junit.xml'), '-o', 'junit_logging=all'] if junit else []),

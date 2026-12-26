@@ -23,8 +23,10 @@ The test-only xprobe adapter, importer and LICENSE are pinned in
 shared vendor tool; local full-suite runs use `uv run pytest` directly with
 checked-in copies. Missing importer fails collection rather than silently
 skipping this test. See [placement and update automation](vendor-automation.md).
-The controlled child sets an explicit rootdir, preserving `test_sample.py` in
-native node IDs and `test_sample` as the JUnit class despite `-c os.devnull`.
+The controlled child writes a local `pytest.ini` and anchors `--rootdir` and
+`--confcutdir` to its private fixture directory. This preserves `test_sample.py`
+in native node IDs and `test_sample` as the JUnit class, and avoids ancestor
+collection across concurrent Windows temporary directories.
 
 With `FAILURE_EVIDENCE_DIR` set to a fresh directory, child raw XML/native
 JSONL and exit status are saved before validation; compact identities and
