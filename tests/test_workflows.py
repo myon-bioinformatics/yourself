@@ -358,6 +358,14 @@ def test_skip(): pass''', encoding='utf-8')
         for name in ('events.jsonl', 'junit.xml'):
             if (tmp_path / name).exists():
                 shutil.copyfile(tmp_path / name, evidence / name)
+    if result.returncode != 1:
+        # pytest's assertion repr truncates a stdout/stderr tuple and can hide collection errors.
+        pytest.fail(
+            f"controlled pytest exited {result.returncode}; expected test-failure exit 1\n"
+            f"stdout (tail):\n{result.stdout[-6000:]}\n"
+            f"stderr (tail):\n{result.stderr[-2000:]}",
+            pytrace=False,
+        )
     if junit:
         raw = (tmp_path / 'junit.xml').read_bytes()
         root = parse_xml_element(raw, max_bytes=1_000_000)
@@ -374,7 +382,7 @@ def test_skip(): pass''', encoding='utf-8')
     if evidence is not None:
         (evidence / 'receipt.json').write_text(
             json.dumps(receipt, sort_keys=True, indent=2) + '\n', encoding='utf-8')
-    assert result.returncode == receipt['exitstatus'] == 1, (result.stdout, result.stderr)
+    assert receipt['exitstatus'] == 1
     assert receipt['phase_counts'] == {
         'setup': {'passed': 6, 'skipped': 1, 'error': 1},
         'call': {'failed': 2, 'passed': 2, 'xfail': 1, 'xpass_strict': 1},
