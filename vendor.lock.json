@@ -22,11 +22,11 @@
     {
       "repository": "myon-bioinformatics/xprobe",
       "ref": "main",
-      "commit": "fa16a71c482d64a10bc7179b573280429135ca75",
+      "commit": "5f9decb8ab307cd9f3050815507ba7156895c24d",
       "source": "xprobe.py",
       "destination": "vendor/xprobe.py",
-      "blob_sha": "2019c12fbe7307de25231d3e34b44c95a6e7c484",
-      "sha256": "4ceb71fc000bdfd209cdc9c3ba1632f3ad93d966fd747f392ba7813f3604edf3"
+      "blob_sha": "9d097505359e2f99ab95160237a28f0fdf227042",
+      "sha256": "cb1390f1bdc465ad350ab4903719b0cbd95a81a4018670f60fbfb9c5a347b4d0"
     },
     {
       "repository": "myon-bioinformatics/myon-bioinformatics",
