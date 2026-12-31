@@ -53,36 +53,18 @@ blocks[3]:
                 intro: 🤖 のついた手順は CI で実際に動かし、出た結果をそのまま載せています。
                 runbook:
                   key: yourself/python
-                  steps[4]:
-                    - id: get
-                      title: 📥 ファイルを置く
-                      command: "curl -fsSLO https://raw.githubusercontent.com/myon-bioinformatics/yourself/main/yourself.py"
-                      needs: 🌐 ネットワーク
-                    - id: minimal
-                      title: 🤏 最小
-                      command: python yourself.py --minimal
-                      run: true
-                    - id: json
-                      title: 🧾 形式を選ぶ
-                      command: python yourself.py --format json --minimal
-                      run: true
-                    - id: offline
-                      title: 🙈 ネットワークを省く
-                      command: python yourself.py --no-network
-                      run: true
+                  steps[4]{id,title,command,needs,run}:
+                    get,📥 ファイルを置く,"curl -fsSLO https://raw.githubusercontent.com/myon-bioinformatics/yourself/main/yourself.py",🌐 ネットワーク,false
+                    minimal,🤏 最小,python yourself.py --minimal,"",true
+                    json,🧾 形式を選ぶ,python yourself.py --format json --minimal,"",true
+                    offline,🙈 ネットワークを省く,python yourself.py --no-network,"",true
               - label: ⚡ uv
                 intro: uv があれば Python の版を気にせず動きます。
                 runbook:
                   key: yourself/uv
-                  steps[2]:
-                    - id: get
-                      title: 📥 ファイルを置く
-                      command: "curl -fsSLO https://raw.githubusercontent.com/myon-bioinformatics/yourself/main/yourself.py"
-                      needs: 🌐 ネットワーク
-                    - id: minimal
-                      title: 🤏 最小
-                      command: uv run --no-project python yourself.py --minimal
-                      run: true
+                  steps[2]{id,title,command,needs,run}:
+                    get,📥 ファイルを置く,"curl -fsSLO https://raw.githubusercontent.com/myon-bioinformatics/yourself/main/yourself.py",🌐 ネットワーク,false
+                    minimal,🤏 最小,uv run --no-project python yourself.py --minimal,"",true
   - type: section
     title: 🔗 リンク
     blocks[1]:
