@@ -19,27 +19,27 @@ blocks[3]:
               output,"curl -fsSLO https://raw.githubusercontent.com/myon-bioinformatics/yourself/main/yourself.py"
           - type: section
             title: ▶️ 実行
-            blocks[4]:
-              - type: card
-                title: 🖥️ 環境をひと目で
-                text: 引数なしで、OS・Python・ツール・ディスク・ネットワークを 1 行ずつ出します。
-                blocks[1]{type,text}:
-                  output,$ python yourself.py
-              - type: card
-                title: 🤏 最小
-                text: OS とランタイムだけ。 下の OS 名と Python の版は出力例です。自分の表示が違っても、それだけで失敗ではありません。相談に使うなら、今回調べたい違いが分かる行だけを選んで共有できます。
-                blocks[1]{type,text}:
-                  output,"$ python yourself.py --minimal\nos: Linux 6.18.44-fc-v378 x86_64\npython: CPython 3.13.18 64bit"
-              - type: card
-                title: 🧾 形式を選ぶ
-                text: text / markdown / json。
-                blocks[1]{type,text}:
-                  output,"$ python yourself.py --format json --minimal\n{\n  \"directory\": null,\n  \"host\": null,\n  \"os\": {\n    \"machine\": \"x86_64\",\n…"
-              - type: card
-                title: 🙈 ネットワークを省く
-                text: ホスト名・アドレス・経路・DNS を出しません。
-                blocks[1]{type,text}:
-                  output,$ python yourself.py --no-network
+            blocks[1]:
+              - type: gallery
+                label: 実行の例
+                look: wide
+                items[4]:
+                  - title: 🖥️ 環境をひと目で
+                    note: 引数なしで、OS・Python・ツール・ディスク・ネットワークを 1 行ずつ出します。
+                    blocks[1]{type,text}:
+                      output,$ python yourself.py
+                  - title: 🤏 最小
+                    note: OS とランタイムだけ。 下の OS 名と Python の版は出力例です。自分の表示が違っても、それだけで失敗ではありません。相談に使うなら、今回調べたい違いが分かる行だけを選んで共有できます。
+                    blocks[1]{type,text}:
+                      output,"$ python yourself.py --minimal\nos: Linux 6.18.44-fc-v378 x86_64\npython: CPython 3.13.18 64bit"
+                  - title: 🧾 形式を選ぶ
+                    note: text / markdown / json。
+                    blocks[1]{type,text}:
+                      output,"$ python yourself.py --format json --minimal\n{\n  \"directory\": null,\n  \"host\": null,\n  \"os\": {\n    \"machine\": \"x86_64\",\n…"
+                  - title: 🙈 ネットワークを省く
+                    note: ホスト名・アドレス・経路・DNS を出しません。
+                    blocks[1]{type,text}:
+                      output,$ python yourself.py --no-network
           - type: section
             title: 🐍 Python から呼ぶ
             blocks[1]{type,text}:
