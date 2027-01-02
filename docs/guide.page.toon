@@ -9,7 +9,7 @@ blocks[3]:
     items[4]: 📄 単一ファイル,🧰 標準ライブラリのみ,🐍 Python 3.12+,👀 読み取り専用
   - type: tabs
     id: guide
-    tabs[2]:
+    tabs[3]:
       - label: 🧩 機能一覧
         blocks[3]:
           - type: section
@@ -65,12 +65,30 @@ blocks[3]:
                   steps[2]{id,title,command,needs,run}:
                     get,📥 ファイルを置く,"curl -fsSLO https://raw.githubusercontent.com/myon-bioinformatics/yourself/main/yourself.py",🌐 ネットワーク,false
                     minimal,🤏 最小,uv run --no-project python yourself.py --minimal,"",true
+      - label: 📐 設計
+        blocks[5]:
+          - type: heading
+            text: Original intent and scope
+          - type: text
+            text: "Provide a compact, measured introduction to the current execution environment for Copilot or another assistant, reducing repeated environment exploration and token use."
+          - type: list
+            items[7]{text}:
+              "Read-only observation; no repair, service start, build, install or remote communication."
+              "Standard-library-only single-file artifact, inert import and guarded direct CLI."
+              "Selected tool presence, explicitly requested fixed version observations, workspace-marker and storage facts, optional local listener-port observation."
+              Version observations use shell=False with bounded time and never return raw tool stdout/stderr or environment values.
+              Docker and goma/C++ tool context are relevant; Redis/Celery-specific integration is excluded.
+              "Git identity and provenance remain the responsibility of gh_identity (`local-position`, `repo-metadata`); this file has no Git code and no sibling imports."
+              "Local network configuration (host name, addresses, interfaces, default route, DNS, proxy set/unset) and container/VM hints are read from local files by default; nothing is sent over the network."
+          - type: text
+            text: "The no-argument CLI also runs fixed probes (`docker context/version/network/ps/images` with `--format` templates, `nvidia-smi --query-gpu`) and reports each as true/false; `--no-probes` restores a presence-only run. The library default (`diagnose()`) remains presence-only. Version commands are opt-in and restricted to a fixed registry. Tools known to bootstrap/initialize are presence-only. Listener-port observation currently supports Linux proc; other platforms explicitly report unsupported rather than claiming no listeners."
+          - type: text
+            text: Reference screenshots and earlier descriptions informed these requirements. This implementation does not copy unavailable screenshot code or introduce an unrestricted command runner.
   - type: section
     title: 🔗 リンク
     blocks[1]:
       - type: links
-        items[4]{label,href}:
+        items[3]{label,href}:
           📦 リポジトリ,"https://github.com/myon-bioinformatics/yourself"
           📖 README,"https://github.com/myon-bioinformatics/yourself#readme"
           📄 yourself.py,"https://github.com/myon-bioinformatics/yourself/blob/main/yourself.py"
-          📐 設計,"https://github.com/myon-bioinformatics/yourself/blob/main/docs/design.md"
